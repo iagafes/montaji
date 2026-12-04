@@ -459,7 +459,15 @@ def cmd_doctor(a):
         except Exception:
             print(f"missing python module: {m}")
             ok = False
-    print("ready" if ok else "fix the items above (see references/setup.md)")
+    try:  # only for style-from-link; the yt-dlp program or the module both work
+        import yt_dlp  # noqa: F401
+    except Exception:
+        if not shutil.which("yt-dlp"):
+            print("optional: yt-dlp (needed only to analyse a channel or video link)")
+    print(f"python: {sys.executable}")
+    print("ready" if ok else "fix the items above: run `montaji.py deps` (and install ffmpeg), see references/setup.md")
+    if not ok:
+        sys.exit(1)
 
 
 def main(argv=None):

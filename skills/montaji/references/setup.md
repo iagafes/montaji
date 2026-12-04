@@ -2,14 +2,18 @@
 
 مونتاجي يحتاج:
 - **ffmpeg**
-- **Python 3.10 أو أحدث**، ومعه هالحزم:
+- **Python 3.10 أو أحدث**
+
+المكتبات تنثبت بأمر واحد، في بيئة بايثون خاصة بمونتاجي (`~/.montaji/venv`)، فما تتعارض مع بايثون الجهاز:
 ```bash
-python3 -m pip install numpy opencv-python uharfbuzz freetype-py openai-whisper yt-dlp
+python3 montaji.py deps
 ```
+(في ويندوز: `py -3 montaji.py deps`.) بعدها كل أوامر مونتاجي تشتغل من هالبيئة لحالها.
+تأكد بـ `montaji.py doctor`: لازم يطبع `ready`.
 
 - **ماك:** ثبّت ffmpeg بـ `brew install ffmpeg`. الرندر يستخدم ترميز الجهاز `h264_videotoolbox` عشان يطلع نسخ المراجعة بسرعة.
 - **ويندوز:** ثبّت ffmpeg بـ `winget install ffmpeg`.
-  - شغّل الأمر بـ `python -m engine.cli` من داخل مجلد السكل.
+  - شغّل الأوامر بـ `py -3 montaji.py <الأمر>` من داخل مجلد السكل.
   - ترميز `h264_videotoolbox` موجود بس في الماك، فلازم تستخدم `--final` حتى لنسخة المراجعة.
 
 أول تفريغ ينزّل موديل وِسبر `turbo`، حجمه تقريباً 1.5GB، ومرة وحدة بس.

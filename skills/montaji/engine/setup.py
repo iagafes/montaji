@@ -498,6 +498,7 @@ document.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)r
   if(b.dataset.cs)api("set",{caption_style:b.dataset.cs});else if(b.dataset.f)api("set",{format:b.dataset.f});else if(b.dataset.c)api("set",{captions:b.dataset.c});
   else if(b.dataset.p)api("set",{motion:b.dataset.p});else if(b.dataset.th)api("theme",{name:b.dataset.th});
   else if(b.dataset.t){document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("on",x===b));document.querySelectorAll("section").forEach(s=>s.classList.toggle("on",s.id===b.dataset.t))}});
+{const h=location.hash.slice(1);const t=document.querySelector(`.tab[data-t="${h}"]`);if(t)t.click()}  // /#fx opens a tab directly
 $("sfxauto").onchange=e=>api("set",{sfx:e.target.checked?null:Number($("sfx").value)/100});
 $("sfx").onchange=e=>api("set",{sfx:Number(e.target.value)/100});
 $("broll").onchange=e=>api("set",{broll:e.target.checked?"ask":"never"});

@@ -156,4 +156,4 @@ description: مونتاجي — يحوّل فيديو كلام للكاميرا 
 - **إذا صار خطأ:** اقرأ آخر سطرين من رسالة الخطأ بس.
   - «word not found» يعني الكلمة اللي كتبتها مو موجودة في الكلام اللي انطبع لك. انسخها من `transcript.txt` بالضبط، لأن الكلام يمكن تصحّح.
 - **ويندوز:** استخدم `bin\montaji.cmd` أو `python montaji.py` بدل `bin/montaji`.
-- **أول مرة أو على جهاز جديد:** `bin/montaji doctor`. ولو قال إن فيه شي ناقص، شوف [references/setup.md](references/setup.md).
+- **أول مرة أو على جهاز جديد:** `bin/montaji doctor`. ولو قال إن فيه شي ناقص: `python3 montaji.py deps` (يثبّت المكتبات في `~/.montaji/venv`)، وثبّت ffmpeg، وشوف [references/setup.md](references/setup.md).
