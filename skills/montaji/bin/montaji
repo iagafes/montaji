@@ -1,0 +1,4 @@
+#!/bin/sh
+# montaji — run the engine from anywhere
+DIR="$(cd "$(dirname "$0")/.." && pwd)"
+exec python3 -I "$DIR/montaji.py" "$@"

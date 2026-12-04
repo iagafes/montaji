@@ -1,0 +1,14 @@
+{
+  "name": "sand",
+  "label": "رمل",
+  "about": "كريمي فاتح مع طوبي وأخضر بحري، لوحات فاتحة ونص داكن",
+  "fonts": {"title": "Almarai-ExtraBold", "body": "Almarai-Bold", "caption": "Almarai-ExtraBold"},
+  "colors": {"text": "#2A211A", "accent": "#D9573B", "accent2": "#3F7D6E", "ink": "#2A211A", "panel": "#F6EEE3"},
+  "title":   {"size": 96, "color": "#2A211A", "box": {"kind": "solid", "color": "#F6EEE3", "opacity": 0.94, "pad": 34}, "enter": "rise", "fx": ["float"], "exit": "sink", "pos": "top"},
+  "tag":     {"size": 52, "color": "#FFFFFF", "box": {"kind": "solid", "color": "accent", "opacity": 1, "pad": 20}, "enter": "pop", "exit": "fade", "pos": "upper"},
+  "note":    {"size": 58, "color": "#2A211A", "box": {"kind": "glass", "color": "#F6EEE3", "opacity": 0.7, "pad": 30}, "enter": "focus", "exit": "fade", "pos": "center"},
+  "number":  {"size": 160, "color": "accent", "box": {"kind": "solid", "color": "#F6EEE3", "opacity": 0.94, "pad": 30}, "enter": "spring", "exit": "shrink", "pos": "center"},
+  "shape":   {"color": "accent", "width": 11, "enter": "draw", "exit": "fade"},
+  "caption": {"size": 62, "color": "#2A211A", "active": "accent", "box": {"kind": "solid", "color": "#F6EEE3", "opacity": 0.92, "pad": 16}, "max_words": 3, "y": 0.74, "mode": "karaoke"},
+  "video":   {"grade": "eq=contrast=1.03:saturation=0.95:gamma=1.03"}
+}

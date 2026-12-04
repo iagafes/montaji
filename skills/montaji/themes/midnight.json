@@ -1,0 +1,14 @@
+{
+  "name": "midnight",
+  "label": "ليل",
+  "about": "كحلي داكن مع مرجاني وتركوازي، نص أبيض بظل ناعم",
+  "fonts": {"title": "Tajawal-Black", "body": "IBMPlexSansArabic-Bold", "caption": "Tajawal-ExtraBold"},
+  "colors": {"text": "#FFFFFF", "accent": "#FF6B4A", "accent2": "#5CE1E6", "ink": "#0B1220", "panel": "#0B1220"},
+  "title":   {"size": 112, "shadow": 10, "glow": 0, "stroke": 0, "box": null, "enter": "pop", "fx": ["beat"], "exit": "fade", "pos": "top"},
+  "tag":     {"size": 54, "color": "#0B1220", "box": {"kind": "solid", "color": "accent", "opacity": 1, "pad": 22}, "enter": "slide", "exit": "fade", "pos": "upper"},
+  "note":    {"size": 60, "box": {"kind": "glass", "color": "#0B1220", "opacity": 0.45, "pad": 30}, "enter": "rise", "exit": "sink", "pos": "center"},
+  "number":  {"size": 170, "color": "accent", "shadow": 12, "enter": "pop", "exit": "fade", "pos": "center"},
+  "shape":   {"color": "accent", "width": 12, "enter": "draw", "exit": "fade"},
+  "caption": {"size": 66, "color": "#FFFFFF", "active": "accent2", "box": {"kind": "solid", "color": "#0B1220", "opacity": 0.55, "pad": 18}, "shadow": 0, "max_words": 3, "y": 0.73, "mode": "karaoke"},
+  "video":   {"grade": "eq=contrast=1.05:saturation=1.05"}
+}

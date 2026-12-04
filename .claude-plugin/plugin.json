@@ -1,0 +1,21 @@
+{
+  "name": "montaji",
+  "version": "0.11.0",
+  "description": "مونتاجي — مونتاج ريلات عربية من فيديو كلام: قص السكتات، كابشن بتوقيت الكلمة، وبنك حركات يتركّب — كله على جهازك وببلاش",
+  "author": {
+    "name": "Abdullah Alghafis — عبدالله الغفيص (@agafes)",
+    "url": "https://www.youtube.com/@agafes"
+  },
+  "homepage": "https://github.com/iagafes/montaji",
+  "license": "LicenseRef-Montaji-Free-Use",
+  "keywords": [
+    "arabic",
+    "video",
+    "reels",
+    "captions",
+    "motion",
+    "ffmpeg",
+    "whisper"
+  ],
+  "repository": "https://github.com/iagafes/montaji"
+}

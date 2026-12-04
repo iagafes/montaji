@@ -1,0 +1,70 @@
+رخصة مونتاجي للاستخدام المجاني
+Montaji Free Use License
+
+حقوق النشر © 2026 عبدالله الغفيص (@agafes)
+Copyright © 2026 Abdullah Alghafis (@agafes)
+
+------------------------------------------------------------
+بالعربي
+------------------------------------------------------------
+
+«مونتاجي» (الكود والتعليمات والثيمات والأشكال والأيقونة) من تطوير عبدالله الغفيص.
+
+مسموح لك:
+١. تستخدم مونتاجي مجاناً، لنفسك أو لشغلك أو لعملائك.
+٢. الفيديوهات اللي تطلعها بمونتاجي ملكك، وتقدر تنشرها أو تبيعها بدون أي شرط.
+٣. تعدّل على نسختك عشان تناسبك.
+٤. تشارك مونتاجي مع غيرك مجاناً، بشرط يكون معه ملف الرخصة هذا واسم المطوّر بدون حذف أو تغيير.
+
+ممنوع عليك:
+١. تبيع مونتاجي أو أي جزء منه أو نسخة معدّلة منه، أو تحطه داخل منتج أو دورة أو اشتراك مدفوع.
+٢. تنسب مونتاجي أو أي نسخة معدّلة منه لنفسك أو لغير مطوّره.
+٣. تحذف اسم المطوّر أو هذي الرخصة أو تغيّرهم.
+٤. تنشر نسخة معدّلة باسم «مونتاجي» أو باسم ثاني بدون إذن مكتوب من المطوّر.
+
+مونتاجي ينقدّم «كما هو»، بدون أي ضمان. والمطوّر مو مسؤول عن أي ضرر ينتج عن استخدامه.
+
+بعض المكوّنات داخل مونتاجي لها رخصها الخاصة، وهي تبقى سارية:
+- الخطوط في assets/fonts: رخصة SIL Open Font License 1.1، وملفاتها موجودة جنب كل خط.
+- موديل كشف الوجه assets/models/face_yunet.onnx: من مشروع OpenCV Zoo، وله رخصته.
+
+لأي استخدام مو مذكور هنا، تواصل مع المطوّر: @agafes
+يوتيوب: https://www.youtube.com/@agafes
+تيك توك: https://www.tiktok.com/@agafes
+انستقرام: https://www.instagram.com/agafes/
+
+------------------------------------------------------------
+English
+------------------------------------------------------------
+
+"Montaji" (its code, instructions, themes, shapes and icon) is developed by
+Abdullah Alghafis.
+
+You MAY:
+1. Use Montaji free of charge, for personal, professional or client work.
+2. Own, publish and sell the videos you make with Montaji, without restriction.
+3. Modify your own copy for your own use.
+4. Share Montaji with others free of charge, provided this license file and
+   the author's name are included unchanged.
+
+You may NOT:
+1. Sell Montaji, any part of it, or any modified version of it, or include it
+   in any paid product, course or subscription.
+2. Present Montaji or any modified version of it as your own work or as the
+   work of anyone other than its author.
+3. Remove or alter the author's name or this license.
+4. Publish a modified version, under the name "Montaji" or any other name,
+   without the author's written permission.
+
+Montaji is provided "AS IS", without warranty of any kind. The author is not
+liable for any damage arising from its use.
+
+Some components inside Montaji keep their own licenses:
+- Fonts in assets/fonts: SIL Open Font License 1.1 (license files included).
+- Face model assets/models/face_yunet.onnx: from the OpenCV Zoo project,
+  under its own license.
+
+For any use not covered here, contact the author: @agafes
+YouTube: https://www.youtube.com/@agafes
+TikTok: https://www.tiktok.com/@agafes
+Instagram: https://www.instagram.com/agafes/

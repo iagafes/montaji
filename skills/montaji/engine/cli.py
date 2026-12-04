@@ -1,0 +1,593 @@
+"""montaji command line.
+
+  montaji start VIDEO [--format reel|youtube|square] [--captions auto|always|off] [--work DIR] [--gap 0.35] [--no-cut] [--lang ar]
+  montaji render WORK [--final] [--from S --to E]
+  montaji sheet WORK [--n 12]
+  montaji review WORK                   local review page (click to play, fix words, restore cuts)
+  montaji fix WORK "خطأ" "صح" [--once]   fix a word everywhere + remember it (glossary)
+  montaji glossary [add|remove] ...     channel glossary
+  montaji fillers WORK [--apply auto|all|ids]   fillers, stutters, retakes
+  montaji shorts WORK · short WORK FROM [TO] [--name N]   shorts from a long video
+  montaji upload WORK                   captions.srt + chapters.txt + description.txt
+  montaji cuts WORK · restore WORK N.. · remove WORK --from S --to E · undo WORK
+  montaji profile [set KEY VALUE | favorite|ban|clear GROUP NAME | skip]   saved choices
+  montaji setup [--open]                setup page (first run, or to change choices)
+  montaji shortcut                      Desktop shortcut that opens the setup page
+  montaji broll WORK FOLDER             B-roll clips: numbered list + one contact sheet
+  montaji moves | shapes | themes | doctor
+  montaji gallery [--theme T]           visual move bank (HTML page)
+  montaji install claude|codex|all      add montaji to Claude Code / ChatGPT Codex
+  montaji theme-from LOGO NAME [--light] [--font F]   theme from a logo
+  montaji try "نص" --enter pop --fx beat --exit sink   preview any combo
+  montaji shape-add NAME "PATH" [--fill] [--note TEXT]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import sys
+from pathlib import Path
+
+from . import media
+
+
+def _lines(words, gap=0.5, max_words=12):
+    out, cur = [], []
+    for w in words:
+        if cur and (w["s"] - cur[-1]["e"] > gap or len(cur) >= max_words):
+            out.append(cur)
+            cur = []
+        cur.append(w)
+    if cur:
+        out.append(cur)
+    return out
+
+
+def transcript_text(words) -> str:
+    return "\n".join(f"{c[0]['s']:6.1f}  " + " ".join(w["w"] for w in c) for c in _lines(words))
+
+
+def cmd_start(a):
+    from . import edit
+    from . import profile
+    prof = profile.load()
+    a.captions_set = a.captions is not None
+    a.captions = a.captions or prof["captions"]
+    _src = Path(a.video).expanduser().resolve()
+    _w = Path(a.work).expanduser() if a.work else _src.parent / f"{_src.stem}-montaji"
+    old_proj = json.loads((_w / "project.json").read_text(encoding="utf-8")) if (_w / "project.json").exists() else None
+    a.theme_set = a.theme is not None
+    if not a.format and not a.size and old_proj and old_proj.get("source") == str(_src) and not a.fresh:
+        a.size = "x".join(str(x) for x in old_proj["size"])  # a re-run keeps this video's format
+    a.format = a.format or (None if a.size else prof["format"])
+    a.size = a.size or "1080x1920"
+    a.theme = a.theme or prof["theme"]
+    print(f"profile: {a.format or a.size} · captions {a.captions} · theme {a.theme} · motion {prof['motion']}", file=sys.stderr)
+    src = Path(a.video).expanduser().resolve()
+    work = Path(a.work).expanduser() if a.work else src.parent / f"{src.stem}-montaji"
+    work.mkdir(parents=True, exist_ok=True)
+    info = media.probe(str(src))
+    size = {"reel": "1080x1920", "youtube": "1920x1080", "square": "1080x1080"}.get(a.format, a.size)
+    W, H = (int(x) for x in size.split("x"))
+    fps = info["fps"] if 20 <= info["fps"] <= 61 else 30
+    print(f"source {info['w']}x{info['h']} {info['fps']}fps {info['dur']:.1f}s", file=sys.stderr)
+    wav = work / "audio16k.wav"
+    media.extract_wav(str(src), str(wav))
+    old = json.loads((work / "project.json").read_text(encoding="utf-8")) if (work / "project.json").exists() else {}
+    same = old.get("source") == str(src) and not a.fresh
+    if not same:  # new video or --fresh: old undo steps belong to something else
+        edit.clear_history(work)
+    sw = work / "source_words.json"
+    if same and sw.exists():  # re-run: keep the fixes made in review
+        words = json.loads(sw.read_text(encoding="utf-8"))
+    else:
+        print("listening (speech to text)...", file=sys.stderr)
+        words = media.transcribe(str(wav), media.file_hash(str(src)), a.lang, a.model)
+        words, notes = edit.apply_glossary(words)
+        for n in notes:
+            print(f"glossary: {n}", file=sys.stderr)
+        sw.write_text(json.dumps(words, ensure_ascii=False), encoding="utf-8")
+    if a.no_cut:
+        segs = [(0.0, info["dur"])]
+    elif same and old.get("segments") and a.gap is None:  # keep restored/removed cuts
+        segs = [tuple(x) for x in old["segments"]]
+    else:
+        segs = media.keep_segments(words, str(wav), info["dur"], gap=a.gap or 0.35)
+    segs = media.grid(segs, fps)
+    kept = sum(b - a_ for a_, b in segs)
+    print(f"cutting pauses: {info['dur']:.1f}s -> {kept:.1f}s ({len(segs)} pieces)", file=sys.stderr)
+    media.cut(str(src), segs, str(work / "cut.mov"), fps, max_h=int(H * 1.0))
+    (work / "cut_proxy.mp4").unlink(missing_ok=True)
+    (work / "project.json").write_text(json.dumps({"source": str(src), "cut": "cut.mov", "fps": fps,
+                                                   "size": [W, H], "source_size": [info["w"], info["h"]], "source_dur": info["dur"],
+                                                   "segments": segs, "duration": kept}, indent=1), encoding="utf-8")
+    cw = edit.Work(work).cut_words()
+    cw = [{"w": w["w"], "s": w["s"], "e": w["e"]} for w in cw]
+    (work / "words.json").write_text(json.dumps(cw, ensure_ascii=False), encoding="utf-8")
+    (work / "transcript.txt").write_text(transcript_text(cw), encoding="utf-8")
+    plan = work / "plan.json"
+    if not plan.exists():
+        v = profile.volume(prof)
+        plan.write_text(json.dumps({"theme": a.theme, "motion": prof["motion"], "sfx": {"volume": v} if v > 0 else False,
+                                    "captions": {"show": a.captions, "style": prof["caption_style"]}, "items": []},
+                                   ensure_ascii=False, indent=1), encoding="utf-8")
+    else:  # re-run on an existing work folder: keep the plan, update size/captions if asked
+        d = json.loads(plan.read_text(encoding="utf-8"))
+        if a.captions_set:
+            d["captions"] = dict(d.get("captions", {}), show=a.captions)
+        if a.theme_set:
+            d["theme"] = a.theme
+        plan.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"WORK {work}")
+    print(transcript_text(cw))
+
+
+def cmd_render(a):
+    from .render import render
+    out = render(Path(a.work).expanduser(), final=a.final, start=a.start, end=a.end)
+    print(out)
+    if a.final:
+        from . import outro
+        print("\nOUTRO (pass this to the user word for word after sending the file):")
+        print(outro.message())
+
+
+def cmd_sheet(a):
+    from .render import sheet
+    work = Path(a.work).expanduser()
+    vid = work / ("final.mp4" if (work / "final.mp4").exists() and not (work / "review.mp4").exists() else "review.mp4")
+    dur = media.probe(str(vid))["dur"]
+    plan = json.loads((work / "plan.json").read_text(encoding="utf-8"))
+    times = []
+    if plan.get("items"):
+        from . import layers as L
+        words = json.loads((work / "words.json").read_text(encoding="utf-8"))
+        for it in plan["items"]:
+            try:
+                t0, t1 = L.span(it, words)
+                times.append(min(t0 + 0.7, (t0 + t1) / 2))
+            except ValueError:
+                pass
+    while len(times) < a.n:
+        times.append(dur * (len(times) + 0.5) / a.n)
+    seen, uniq = set(), []
+    for t in sorted(t for t in times if t < dur):
+        if round(t * 2) not in seen:  # one frame per half second at most
+            seen.add(round(t * 2))
+            uniq.append(t)
+    times = uniq
+    W, H = json.loads((work / "project.json").read_text(encoding="utf-8"))["size"]
+    wide = W > H
+    print(sheet(vid, times, work / "sheet.jpg", cols=3 if wide else 4, w=420 if wide else 270))
+
+
+def cmd_moves(a):
+    from . import moves
+    print(moves.catalog())
+
+
+def cmd_sounds(a):
+    from . import sfx
+    print(sfx.catalog())
+
+
+def cmd_shapes(a):
+    from . import shapes
+    print(" · ".join(shapes.names()))
+
+
+def cmd_shape_add(a):
+    from . import shapes
+    shapes.save(a.name, a.path, a.fill, a.note or "")
+    print(f"saved shape {a.name}")
+
+
+def cmd_gallery(a):
+    from . import gallery
+    print(gallery.build(a.theme, a.force))
+
+
+def cmd_try(a):
+    from . import gallery
+    out = Path(a.out).expanduser() if a.out else media.CACHE / "try.mp4"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    print(gallery.try_combo(a.theme, a.text, a.enter, a.fx or [], a.exit, out))
+
+
+def cmd_theme_from(a):
+    from . import brand
+    th, sw = brand.make(a.image, a.name, a.light, a.font)
+    print(f"theme {th}\nswatch {sw}")
+
+
+def cmd_profile(a):
+    from . import profile
+    if a.action == "set":
+        if not (a.key and a.value is not None):
+            raise ValueError("usage: montaji profile set KEY VALUE")
+        profile.set_value(a.key, a.value)
+    elif a.action in ("favorite", "ban", "clear"):
+        if not (a.key and a.value):
+            raise ValueError(f"usage: montaji profile {a.action} GROUP NAME")
+        profile.mark(a.key, a.value, {"favorite": "favorite", "ban": "banned", "clear": "clear"}[a.action])
+    elif a.action == "skip":  # the creator does not want the setup page: keep the defaults, stop offering it
+        d = profile.load()
+        d["done"] = True
+        profile.save(d)
+    print(profile.summary())
+
+
+def cmd_broll(a):
+    from . import broll
+    clips, sheets = broll.prepare(Path(a.work).expanduser(), a.folder)
+    for c in clips:
+        d = f"{c['dur']}s" if c["dur"] else "photo"
+        print(f"#{c['n']:<3} {c['kind']:<5} {d:<7} {c['shape']:<6} {c['src']}")
+    for i, img in enumerate(sheets):
+        print(f"SHEET {img}  (clips #{i * broll.PAGE + 1}-{min(len(clips), (i + 1) * broll.PAGE)}; read it to see what they show)")
+
+
+def cmd_shortcut(a):
+    """A double-click file on the Desktop that opens the setup page."""
+    import os
+    import shlex
+    import stat
+    import subprocess
+    root = Path(__file__).resolve().parent.parent
+    script = str(root / "montaji.py")
+    py = sys.executable
+    if os.name == "nt":
+        # a real Windows shortcut (.lnk): Unicode-safe, no cmd.exe parsing of the paths
+        env = dict(os.environ, M_PY=py, M_ARGS=f'"{script}" setup --open', M_DIR=str(root))
+        ps = ("$d=[Environment]::GetFolderPath('Desktop');"
+              "$f=Join-Path $d 'إعداد مونتاجي.lnk';"
+              "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($f);"
+              "$s.TargetPath=$env:M_PY;$s.Arguments=$env:M_ARGS;$s.WorkingDirectory=$env:M_DIR;"
+              "$s.Description='montaji setup';$s.Save();Write-Output $f")
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                           env=env, capture_output=True, text=True, encoding="utf-8")
+        if r.returncode != 0 or not r.stdout.strip():
+            raise SystemExit("could not make the shortcut: " + (r.stderr.strip() or "powershell failed")[-300:])
+        print(f"shortcut {r.stdout.strip().splitlines()[-1]}")
+        return
+    if sys.platform == "darwin":
+        desk = Path.home() / "Desktop"
+        desk.mkdir(exist_ok=True)
+        f = desk / "إعداد مونتاجي.command"
+        f.write_text("#!/bin/sh\n# opens the montaji setup page; close this window to stop it\n"
+                     f"exec {shlex.quote(py)} {shlex.quote(script)} setup --open\n", encoding="utf-8")
+        f.chmod(f.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP)
+        print(f"shortcut {f}")
+        return
+    # Linux: a .desktop launcher in the XDG desktop folder
+    desk = None
+    try:
+        out = subprocess.run(["xdg-user-dir", "DESKTOP"], capture_output=True, text=True).stdout.strip()
+        desk = Path(out) if out and out != str(Path.home()) else None
+    except OSError:
+        pass
+    desk = desk or Path.home() / "Desktop"
+    desk.mkdir(parents=True, exist_ok=True)
+
+    def q(v):  # Exec quoting from the desktop-entry spec
+        return '"' + "".join("\\" + c if c in '"`$\\' else c for c in v) + '"'
+    f = desk / "montaji-setup.desktop"
+    f.write_text("[Desktop Entry]\nType=Application\nName=إعداد مونتاجي\nName[en]=montaji setup\n"
+                 f"Exec={q(py)} {q(script)} setup --open\nTerminal=true\nIcon=applications-multimedia\n",
+                 encoding="utf-8")
+    f.chmod(f.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP)
+    try:  # GNOME asks to trust a launcher once; this marks it trusted where supported
+        subprocess.run(["gio", "set", str(f), "metadata::trusted", "true"], capture_output=True)
+    except OSError:
+        pass
+    print(f"shortcut {f}  (if the desktop asks, right-click it → Allow Launching)")
+
+
+def cmd_setup(a):
+    from . import setup
+    setup.serve(a.port, a.open)
+
+
+TARGETS = {"claude": Path.home() / ".claude" / "skills" / "montaji",
+           "codex": Path.home() / ".codex" / "skills" / "montaji"}
+
+
+def cmd_fix(a):
+    from . import edit
+    w = edit.Work(a.work)
+    n = w.fix(a.wrong, a.right, family=not a.once)
+    also = getattr(w, "family_fixed", [])
+    if not n and not also:
+        print(f"not found: «{a.wrong}» (copy it from transcript.txt)")
+        return
+    print(f"fixed «{a.wrong}» → «{a.right}» in {n} place(s)" + (f"; also in: {', '.join(also)}" if also else ""))
+    if not a.once:
+        edit.glossary_add(a.wrong, a.right)
+        print("saved to the channel glossary (future videos get it too)")
+
+
+def cmd_glossary(a):
+    from . import edit
+    if a.action == "add":
+        edit.glossary_add(a.wrong, a.right)
+        print(f"added «{a.wrong}» → «{a.right}»")
+    elif a.action == "remove":
+        print("removed" if edit.glossary_remove(a.wrong) else "not in glossary")
+    else:
+        g = edit.load_glossary()["fix"]
+        print("\n".join(f"{k} → {v}" for k, v in g.items()) or "(empty)")
+        print(f"file: {edit.GLOSSARY}")
+
+
+def cmd_cuts(a):
+    from . import edit
+    w = edit.Work(a.work)
+    words = w.words
+    for c in w.cuts():
+        before = " ".join(x["w"] for x in words if c["a"] - 2.5 <= x["e"] <= c["a"] + 0.05)[-40:]
+        after = " ".join(x["w"] for x in words if c["b"] - 0.05 <= x["s"] <= c["b"] + 2.5)[:40]
+        inside = " ".join(x["w"] for x in words if c["a"] + 0.05 < (x["s"] + x["e"]) / 2 < c["b"] - 0.05)
+        print(f"#{c['j']:>3}  at {c['at']:6.1f}s  {c['len']:4.1f}s removed   …{before} ✂ {('«' + inside + '» ') if inside else ''}{after}…")
+
+
+def cmd_restore(a):
+    from . import edit
+    w = edit.Work(a.work)
+    for j in sorted(set(a.ids), reverse=True):  # back to front so ids stay valid
+        c = w.restore(j)
+        print(f"restored {c['len']:.1f}s at {c['at']:.1f}s")
+
+
+def cmd_remove(a):
+    from . import edit
+    w = edit.Work(a.work)
+    cw = w.cut_words()
+    pick = [x for x in cw if x["s"] >= a.start - 0.05 and x["e"] <= a.end + 0.05]
+    if not pick:
+        print("no words in that range")
+        return
+    w.remove_words(pick[0]["k"], pick[-1]["k"])
+    print("removed: " + " ".join(x["w"] for x in pick))
+
+
+def cmd_fillers(a):
+    from . import edit, fillers
+    w = edit.Work(a.work)
+    sug = fillers.find(w)
+    if not a.apply:
+        if not sug:
+            print("no fillers or retakes found")
+        for x in sug:
+            print(f"{x['id']:>3} {'✓' if x['on'] else ' '} {x['label']:<14} {x['at']:6.1f}s  {x['ctx']}  {x['why']}")
+        if sug:
+            print("✓ = suggested. apply: montaji fillers WORK --apply auto   (or --apply 1 4 7, or --apply all)")
+        return
+    if a.apply == ["auto"]:
+        picks = [x for x in sug if x["on"]]
+    elif a.apply == ["all"]:
+        picks = sug
+    else:
+        ids = {int(i) for i in a.apply}
+        picks = [x for x in sug if x["id"] in ids]
+    print(fillers.apply(w, picks) if picks else "nothing to cut")
+
+
+def cmd_shorts(a):
+    from . import edit, shorts
+    w = edit.Work(a.work)
+    print(shorts.listing(w))
+    made = shorts.children(w.dir)
+    if made:
+        print("\nshorts made: " + " · ".join(d.name for d in made))
+
+
+def cmd_short(a):
+    from . import edit, shorts
+    w = edit.Work(a.work)
+    if a.to is None:
+        for o in shorts.options(w, a.start):
+            print(f"{o['from']}-{o['to']}  {o['dur']:5.1f}s   «{o['first'][:50]}» … «{o['last'][-50:]}»")
+        print("pick one: montaji short WORK FROM TO [--name NAME]")
+        return
+    for m in shorts.warnings(w, a.start, a.to):
+        print(f"warning: {m}")
+    d = shorts.make(w, a.start, a.to, a.name, a.format)
+    print(f"WORK {d}")
+    print((d / "transcript.txt").read_text(encoding="utf-8"))
+
+
+def cmd_upload(a):
+    from . import upload
+    out, notes = upload.build(Path(a.work).expanduser())
+    for n in notes:
+        print(n)
+    print(f"UPLOAD {out}")
+
+
+def cmd_undo(a):
+    from . import edit
+    lab = edit.Work(a.work).undo()
+    print(f"undone: {lab}" if lab else "nothing to undo")
+
+
+def cmd_review(a):
+    from . import review
+    review.serve(Path(a.work).expanduser(), a.port, a.open)
+
+
+def cmd_install(a):
+    """Copy (or link) this skill into Claude Code and/or ChatGPT Codex skill folders."""
+    src = Path(__file__).resolve().parent.parent
+    names = list(TARGETS) if a.target == "all" else [a.target]
+    skip = shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store", "dist", ".git")
+    for n in names:
+        dst = TARGETS[n]
+        if dst.resolve() == src:
+            print(f"{n}: already here ({dst})")
+            continue
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if dst.is_symlink() or dst.is_file():
+            dst.unlink()
+        elif dst.exists():
+            shutil.rmtree(dst)
+        if a.link:
+            dst.symlink_to(src, target_is_directory=True)
+        else:
+            shutil.copytree(src, dst, ignore=skip)
+        print(f"{n}: installed -> {dst}{' (linked)' if a.link else ''}")
+    print("restart the assistant (or open a new chat) so it picks up the skill")
+
+
+def cmd_themes(a):
+    from .profile import THEMES
+    root = Path(__file__).resolve().parent.parent / "themes"
+    for p in sorted(root.glob("*.json")) + sorted(THEMES.glob("*.json")):
+        d = json.loads(p.read_text(encoding="utf-8"))
+        print(f"{d['name']} ({d.get('label', '')}): {d.get('about', '')}")
+
+
+def cmd_doctor(a):
+    ok = True
+    for b in ("ffmpeg", "ffprobe"):
+        if not shutil.which(b):
+            print(f"missing: {b}")
+            ok = False
+    for m in ("numpy", "cv2", "uharfbuzz", "freetype", "whisper"):
+        try:
+            __import__(m)
+        except Exception:
+            print(f"missing python module: {m}")
+            ok = False
+    print("ready" if ok else "fix the items above (see references/setup.md)")
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="montaji")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("start")
+    s.add_argument("video")
+    s.add_argument("--work")
+    s.add_argument("--gap", type=float, default=None)
+    s.add_argument("--fresh", action="store_true", help="forget fixes and restored cuts made in review")
+    s.add_argument("--no-cut", action="store_true")
+    s.add_argument("--size", default=None)
+    s.add_argument("--format", choices=["reel", "youtube", "square"], help="reel 1080x1920 · youtube 1920x1080 · square 1080x1080")
+    s.add_argument("--captions", choices=["auto", "always", "off"], default=None,
+                   help="auto: captions hide while a title shows · always: captions + titles · off: titles and graphics only")
+    s.add_argument("--lang", default="ar")
+    s.add_argument("--model", default="turbo")
+    s.add_argument("--theme", default=None)
+    s.set_defaults(f=cmd_start)
+    r = sub.add_parser("render")
+    r.add_argument("work")
+    r.add_argument("--final", action="store_true")
+    r.add_argument("--from", dest="start", type=float)
+    r.add_argument("--to", dest="end", type=float)
+    r.set_defaults(f=cmd_render)
+    sh = sub.add_parser("sheet")
+    sh.add_argument("work")
+    sh.add_argument("--n", type=int, default=12)
+    sh.set_defaults(f=cmd_sheet)
+    for name, f in (("moves", cmd_moves), ("shapes", cmd_shapes), ("sounds", cmd_sounds), ("themes", cmd_themes), ("doctor", cmd_doctor)):
+        sub.add_parser(name).set_defaults(f=f)
+    g = sub.add_parser("gallery")
+    g.add_argument("--theme", default="midnight")
+    g.add_argument("--force", action="store_true")
+    g.set_defaults(f=cmd_gallery)
+    tr = sub.add_parser("try")
+    tr.add_argument("text")
+    tr.add_argument("--enter", default="pop")
+    tr.add_argument("--fx", action="append")
+    tr.add_argument("--exit", default="fade")
+    tr.add_argument("--theme", default="midnight")
+    tr.add_argument("--out")
+    tr.set_defaults(f=cmd_try)
+    tf = sub.add_parser("theme-from")
+    tf.add_argument("image")
+    tf.add_argument("name")
+    tf.add_argument("--light", action="store_true")
+    tf.add_argument("--font")
+    tf.set_defaults(f=cmd_theme_from)
+    ins = sub.add_parser("install", help="put montaji into Claude Code and/or ChatGPT Codex")
+    ins.add_argument("target", choices=["claude", "codex", "all"])
+    ins.add_argument("--link", action="store_true", help="symlink instead of copy (for developing montaji)")
+    ins.set_defaults(f=cmd_install)
+    fx_ = sub.add_parser("fix", help="correct a misheard word everywhere (and remember it for this channel)")
+    fx_.add_argument("work")
+    fx_.add_argument("wrong")
+    fx_.add_argument("right")
+    fx_.add_argument("--once", action="store_true", help="this folder only (not its shorts), and not added to the glossary")
+    fx_.set_defaults(f=cmd_fix)
+    gl = sub.add_parser("glossary", help="channel words that speech-to-text gets wrong")
+    gl.add_argument("action", nargs="?", choices=["list", "add", "remove"], default="list")
+    gl.add_argument("wrong", nargs="?")
+    gl.add_argument("right", nargs="?")
+    gl.set_defaults(f=cmd_glossary)
+    cu = sub.add_parser("cuts", help="list removed pauses")
+    cu.add_argument("work")
+    cu.set_defaults(f=cmd_cuts)
+    rs = sub.add_parser("restore", help="put removed pauses back")
+    rs.add_argument("work")
+    rs.add_argument("ids", type=int, nargs="+")
+    rs.set_defaults(f=cmd_restore)
+    rm = sub.add_parser("remove", help="cut out the words between two times")
+    rm.add_argument("work")
+    rm.add_argument("--from", dest="start", type=float, required=True)
+    rm.add_argument("--to", dest="end", type=float, required=True)
+    rm.set_defaults(f=cmd_remove)
+    fl = sub.add_parser("fillers", help="find «اممم», stutters and retakes; --apply cuts them (undoable)")
+    fl.add_argument("work")
+    fl.add_argument("--apply", nargs="+", help="auto (the ✓ ones) · all · or ids")
+    fl.set_defaults(f=cmd_fillers)
+    so = sub.add_parser("shorts", help="numbered sentences of a long video, to pick shorts from")
+    so.add_argument("work")
+    so.set_defaults(f=cmd_shorts)
+    sh1 = sub.add_parser("short", help="make a short from sentences FROM..TO (or show 3 endings for FROM)")
+    sh1.add_argument("work")
+    sh1.add_argument("start", type=int)
+    sh1.add_argument("to", type=int, nargs="?")
+    sh1.add_argument("--name")
+    sh1.add_argument("--format", choices=["reel", "youtube", "square"], default="reel")
+    sh1.set_defaults(f=cmd_short)
+    up = sub.add_parser("upload", help="captions.srt + chapters + description for YouTube")
+    up.add_argument("work")
+    up.set_defaults(f=cmd_upload)
+    ud = sub.add_parser("undo")
+    ud.add_argument("work")
+    ud.set_defaults(f=cmd_undo)
+    rv = sub.add_parser("review", help="local review page: click a sentence to play, fix words, restore cuts")
+    rv.add_argument("work")
+    rv.add_argument("--port", type=int, default=0)
+    rv.add_argument("--open", action="store_true", help="open it in the default browser")
+    rv.set_defaults(f=cmd_review)
+    pr = sub.add_parser("profile", help="the creator's saved choices (format, captions, colours, motion, effects)")
+    pr.add_argument("action", nargs="?", choices=["show", "set", "favorite", "ban", "clear", "skip"], default="show")
+    pr.add_argument("key", nargs="?")
+    pr.add_argument("value", nargs="?")
+    pr.set_defaults(f=cmd_profile)
+    sub.add_parser("shortcut", help="a Desktop shortcut that opens the setup page").set_defaults(f=cmd_shortcut)
+    br = sub.add_parser("broll", help="list a B-roll folder + one contact sheet to pick clips from")
+    br.add_argument("work")
+    br.add_argument("folder")
+    br.set_defaults(f=cmd_broll)
+    su = sub.add_parser("setup", help="setup page: default format, captions, colours, style from a link, motion, effects")
+    su.add_argument("--port", type=int, default=0)
+    su.add_argument("--open", action="store_true")
+    su.set_defaults(f=cmd_setup)
+    sa = sub.add_parser("shape-add")
+    sa.add_argument("name")
+    sa.add_argument("path")
+    sa.add_argument("--fill", action="store_true")
+    sa.add_argument("--note")
+    sa.set_defaults(f=cmd_shape_add)
+    a = p.parse_args(argv)
+    try:
+        a.f(a)
+    except ValueError as e:  # a user-level problem: one clear line, no traceback
+        print(f"error: {e}", file=sys.stderr)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,390 @@
+"""Local review page: the transcript next to the video.
+
+Click a word to play from it, select words to fix or cut them, listen to any
+removed pause and put it back, undo, and re-render only the changed seconds.
+Runs on 127.0.0.1 only; every request needs the random key in the page URL.
+"""
+from __future__ import annotations
+
+import html
+import json
+import mimetypes
+import secrets
+import subprocess
+import sys
+import threading
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from . import edit, fillers, media
+
+ROOT = Path(__file__).resolve().parent.parent
+MEDIA = {"review.mp4", "preview.mp4", "cut_proxy.mp4", "audio16k.wav"}
+
+
+class Session:
+    def __init__(self, work: Path):
+        self.work = work
+        self.lock = threading.Lock()
+        self.busy = ""
+        self.last_t = None
+        self.preview_ready = False
+        self.error = ""
+        self._sug = (None, [])
+
+    def suggestions(self, w):
+        st = edit.stamp(self.work)
+        if self._sug[0] != st:
+            found = fillers.find(w)
+            if edit.stamp(self.work) == st:  # don't cache a result read during another change
+                self._sug = (st, found)
+            return found
+        return self._sug[1]
+
+    def W(self):
+        return edit.Work(self.work)
+
+    # ---------- video to show ----------
+    def video(self) -> dict:
+        rv, st = self.work / "review.mp4", self.work / "review.stamp"
+        if rv.exists() and st.exists() and st.read_text() == edit.stamp(self.work):
+            return {"name": "review.mp4", "fresh": True}
+        px = self.work / "cut_proxy.mp4"
+        if not px.exists() or px.stat().st_mtime < (self.work / "cut.mov").stat().st_mtime:
+            self._proxy()
+        return {"name": "cut_proxy.mp4", "fresh": False}
+
+    def _proxy(self):
+        from .render import fast_encoder
+        media.run(["ffmpeg", "-y", "-v", "error", "-i", str(self.work / "cut.mov"),
+                   "-vf", "scale=-2:'min(ih,960)'", *fast_encoder(), "-pix_fmt", "yuv420p",
+                   "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(self.work / "cut_proxy.mp4")])
+
+    def state(self) -> dict:
+        w = self.W()
+        log = (self.work / "review_log.txt")
+        return {"rev": edit.stamp(self.work), "words": w.cut_words(), "cuts": w.cuts(), "sug": self.suggestions(w), "glossary": edit.load_glossary()["fix"],
+                "video": self.video(), "busy": self.busy, "error": self.error, "last_t": self.last_t,
+                "preview": self.preview_ready, "dur": w.proj["duration"],
+                "log": log.read_text().splitlines()[-6:] if log.exists() else [],
+                "undo": (self.work / edit.HISTORY).exists() and any((self.work / edit.HISTORY).glob("*.json"))}
+
+    # ---------- actions ----------
+    def act(self, path: str, d: dict) -> dict:
+        with self.lock:
+            if path not in ("render", "undo", "glossary_remove") and d.get("rev") != edit.stamp(self.work):
+                raise Stale()
+            w = self.W()
+            cw = w.cut_words()
+            at = {x["k"]: x["s"] for x in cw}
+            if path == "fix":
+                k0, k1 = int(d["k0"]), int(d["k1"])
+                wrong, right = d["wrong"].strip(), d["text"].strip()
+                if not right:
+                    raise ValueError("empty text")
+                here = d.get("scope") != "all"
+                if here and not w.visible(k0, k1):
+                    raise ValueError("التحديد فيه كلام مقصوص. صحّح كل جزء لحاله")
+                n = w.fix(wrong, right, (k0, k1) if here else None)
+                if n and d.get("save"):
+                    edit.glossary_add(wrong, right)
+                self.last_t = at.get(k0)
+                _say(f"fixed «{wrong}» → «{right}» ×{n}" + (" (+glossary)" if d.get("save") else ""))
+            elif path == "remove":
+                k0, k1 = int(d["k0"]), int(d["k1"])
+                self.last_t = max(0.0, at.get(k0, 0) - 0.01)
+                txt = " ".join(x["w"] for x in w.words[k0:k1 + 1])
+                w.remove_words(k0, k1)
+                _say(f"removed «{txt}»")
+            elif path == "restore":
+                c = w.restore(int(d["j"]))
+                self.last_t = c["at"]
+                _say(f"restored {c['len']:.1f}s at {c['at']:.1f}s")
+            elif path == "fillers":
+                ids = {int(i) for i in d.get("ids", [])}
+                picks = [x for x in self.suggestions(w) if x["id"] in ids]
+                if not picks:
+                    raise ValueError("ما اخترت شي")
+                self.last_t = picks[0]["at"]
+                _say(fillers.apply(w, picks))
+            elif path == "undo":
+                lab = w.undo()
+                _say(f"undone: {lab}" if lab else "nothing to undo")
+            elif path == "glossary_remove":
+                edit.glossary_remove(d["wrong"])
+                _say(f"glossary: removed «{d['wrong']}»")
+            elif path == "render":
+                self._render(d.get("mode", "part"))
+            else:
+                raise ValueError("unknown action")
+            self.preview_ready = False if path != "render" else self.preview_ready
+        return self.state()
+
+    def _render(self, mode):
+        if self.busy:
+            return
+        self.busy = "full" if mode == "full" else "part"
+        self.error = ""
+
+        def job():
+            try:
+                from .render import render
+                if mode == "full":
+                    render(self.work)
+                    _say("review.mp4 updated")
+                else:
+                    t = self.last_t or 0.0
+                    render(self.work, start=max(0.0, t - 2.5), end=t + 4.0)
+                    self.preview_ready = True
+                    _say(f"preview of {t:.1f}s ready")
+            except Exception as e:  # show it in the page instead of killing the server
+                self.error = str(e).splitlines()[-1][:300]
+                _say(f"render failed: {self.error}")
+            finally:
+                self.busy = ""
+        threading.Thread(target=job, daemon=True).start()
+
+
+class Stale(Exception):
+    pass
+
+
+def _say(line: str):
+    print(f"review: {line}", flush=True)
+
+
+def handler(sess: Session, key: str):
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _ok(self, q):
+            return q.get("k", [""])[0] == key or self.headers.get("X-Montaji") == key
+
+        def _send(self, code, body: bytes, ctype="application/json; charset=utf-8", extra=None):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+
+        def do_HEAD(self):
+            self.do_GET()
+
+        def do_GET(self):
+            u = urlparse(self.path)
+            q = parse_qs(u.query)
+            if not self._ok(q):
+                return self._send(403, b"forbidden", "text/plain")
+            if u.path == "/":
+                page = PAGE.replace("__KEY__", key).replace("__NAME__", html.escape(sess.work.name))
+                return self._send(200, page.encode(), "text/html; charset=utf-8")
+            if u.path == "/api/state":
+                try:
+                    return self._send(200, json.dumps(sess.state(), ensure_ascii=False).encode())
+                except Exception as e:
+                    return self._send(500, json.dumps({"error": str(e)}).encode())
+            if u.path.startswith("/media/"):
+                name = u.path[7:]
+                if name not in MEDIA or not (sess.work / name).exists():
+                    return self._send(404, b"", "text/plain")
+                return self._file(sess.work / name)
+            if u.path == "/font.ttf":
+                return self._file(ROOT / "assets" / "fonts" / "Tajawal-Bold.ttf")
+            self._send(404, b"", "text/plain")
+
+        def _file(self, p: Path):
+            size = p.stat().st_size
+            ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+            rng = self.headers.get("Range")
+            if rng and rng.startswith("bytes="):
+                a, _, b = rng[6:].partition("-")
+                a = int(a or 0)
+                b = min(int(b) if b else size - 1, size - 1, a + (4 << 20) - 1)  # 4 MB per answer
+                with open(p, "rb") as f:
+                    f.seek(a)
+                    body = f.read(b - a + 1)
+                return self._send(206, body, ctype, {"Content-Range": f"bytes {a}-{b}/{size}", "Accept-Ranges": "bytes"})
+            self._send(200, p.read_bytes(), ctype, {"Accept-Ranges": "bytes"})
+
+        def do_POST(self):
+            u = urlparse(self.path)
+            if not self._ok(parse_qs(u.query)) or not u.path.startswith("/api/"):
+                return self._send(403, b"forbidden", "text/plain")
+            n = int(self.headers.get("Content-Length", 0) or 0)
+            try:
+                d = json.loads(self.rfile.read(n) or b"{}")
+                st = sess.act(u.path[5:], d)
+                self._send(200, json.dumps(st, ensure_ascii=False).encode())
+            except Stale:
+                st = dict(sess.state(), error="الصفحة كانت قديمة وتحدّثت الحين. أعد آخر خطوة")
+                self._send(409, json.dumps(st, ensure_ascii=False).encode())
+            except Exception as e:
+                self._send(400, json.dumps({"error": str(e).splitlines()[-1][:300]}, ensure_ascii=False).encode())
+    return H
+
+
+class _Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
+            return  # the browser stopped loading a video chunk; normal
+        super().handle_error(request, client_address)
+
+
+def serve(work: Path, port=0, open_browser=False):
+    sess = Session(work)
+    print("preparing the review video...", file=sys.stderr, flush=True)
+    sess.video()
+    key = secrets.token_urlsafe(9)
+    srv = _Server(("127.0.0.1", port), handler(sess, key))
+    url = f"http://127.0.0.1:{srv.server_address[1]}/?k={key}"
+    print(f"REVIEW {url}", flush=True)
+    print("(keep this running while the user reviews; every change prints a `review:` line)", flush=True)
+    if open_browser:
+        webbrowser.open(url)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+PAGE = r"""<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>مراجعة — __NAME__</title>
+<style>
+@font-face{font-family:T;src:url('/font.ttf?k=__KEY__')}
+:root{--bg:#0B1220;--card:#131c2e;--line:#22304a;--ink:#E8EEF8;--dim:#8a9bb8;--acc:#FF6B4A;--acc2:#5CE1E6;--sel:#5CE1E633}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.9 T,system-ui,sans-serif}
+header{position:sticky;top:0;z-index:5;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 18px;background:#0B1220ee;backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+header h1{font-size:18px;margin:0 0 0 auto}
+button{font:inherit;font-size:15px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px;padding:4px 12px;cursor:pointer}
+button:hover{border-color:var(--acc2)}button.p{background:var(--acc);border-color:var(--acc);color:#fff}button:disabled{opacity:.4;cursor:default}
+#status{color:var(--dim);font-size:14px}
+main{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:22px;padding:18px;align-items:start}
+#vid{position:sticky;top:70px;display:flex;flex-direction:column;gap:8px;align-items:center}
+video{max-height:76vh;max-width:min(44vw,900px);border-radius:14px;background:#000}
+#vlabel{font-size:13px;color:var(--dim)}
+#tx{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 20px;user-select:none}
+.ln{display:flex;gap:10px;align-items:baseline}.ln .t{color:var(--dim);font-size:12px;min-width:38px;direction:ltr;text-align:left}
+.ln .ws{flex:1}
+.w{padding:1px 3px;border-radius:6px;cursor:pointer}.w:hover{background:#ffffff14}
+.w.now{color:var(--acc2)}.w.sel{background:var(--sel);outline:1px solid var(--acc2)}
+.cut{display:inline-block;font-size:12px;line-height:1;padding:4px 6px;margin:0 3px;border-radius:8px;border:1px dashed var(--acc);color:var(--acc);background:transparent;vertical-align:middle}
+#bar{position:fixed;inset:auto 0 18px 0;margin:auto;width:max-content;max-width:94vw;display:none;gap:8px;align-items:center;padding:8px 10px;background:#18233a;border:1px solid var(--acc2);border-radius:14px;box-shadow:0 10px 30px #0008;z-index:9}
+#bar .q{color:var(--dim);font-size:14px;max-width:40vw;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:16px;padding:18px 20px;min-width:340px}
+dialog::backdrop{background:#0009}
+dialog input[type=text]{width:100%;font:inherit;font-size:20px;padding:6px 10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+dialog label{display:block;margin-top:8px;font-size:15px}
+.row{display:flex;gap:8px;justify-content:flex-start;margin-top:14px}
+#gl{margin-top:16px;font-size:14px;color:var(--dim)}#gl span{display:inline-block;margin:3px;padding:2px 8px;border:1px solid var(--line);border-radius:8px}
+#gl b{color:var(--ink);font-weight:normal}#gl i{cursor:pointer;color:var(--acc);font-style:normal;margin-right:6px}
+.hint{font-size:13px;color:var(--dim);margin:0 0 10px}
+.w.sg{text-decoration:underline wavy var(--acc);text-underline-offset:7px;text-decoration-thickness:1px}
+#sug{margin:0 0 14px;border:1px solid var(--line);border-radius:12px;padding:8px 12px;background:#0f1828}
+#sug summary{cursor:pointer;font-size:15px}#sug .it{display:flex;gap:8px;align-items:center;font-size:14px;padding:3px 0;border-top:1px solid #ffffff0d}
+#sug .pill{font-size:12px;padding:0 8px;border-radius:8px;background:#FF6B4A22;color:var(--acc);white-space:nowrap}
+#sug .c{flex:1;color:var(--ink);cursor:pointer}#sug .c b{color:var(--acc);font-weight:normal}#sug .y{color:var(--dim);font-size:12px}
+#sug button{font-size:13px;padding:1px 8px}
+@media (max-width:900px){main{grid-template-columns:1fr}#vid{position:static}video{max-width:100%}}
+</style></head><body>
+<header>
+ <h1>مراجعة: __NAME__</h1>
+ <span id="status"></span>
+ <button id="undo" title="Cmd/Ctrl+Z">↶ تراجع</button>
+ <button id="part" title="يرندر الثواني اللي تعدّلت بس">شوف التعديل</button>
+ <button id="full" class="p">حدّث الفيديو كامل</button>
+</header>
+<main>
+ <section id="tx"><details id="sug" open hidden><summary>اقتراحات القص: <span id="sn"></span></summary><div id="sl"></div><div class="row"><button id="sapply" class="p">قص المحدد</button><span class="y">كل قصّة تقدر ترجعها من ✂ أو بالتراجع</span></div></details>
+<p class="hint">اضغط كلمة يشتغل الفيديو منها · اسحب على كلمات أو Shift+ضغطة تحددها، وبعدين صحّحها أو احذفها · ✂ مكان سكتة انقصّت: اضغطها تسمعها أو ترجّعها</p><div id="lines"></div><div id="gl"></div></section>
+ <section id="vid"><video id="v" controls playsinline></video><span id="vlabel"></span><button id="back" hidden>رجوع للفيديو كامل</button></section>
+</main>
+<div id="bar"><span class="q" id="bq"></span><button id="bplay">▶ شغّل</button><button id="bfix" class="p">صحّح</button><button id="bdel">احذف من الفيديو</button><button id="bx">✕</button></div>
+<dialog id="dfix"><form method="dialog">
+ <div class="hint">الكلام المسموع: <b id="fwrong"></b></div>
+ <input type="text" id="ftext" autocomplete="off">
+ <label><input type="radio" name="sc" value="all" checked> صحّحها في كل مكان بالفيديو</label>
+ <label><input type="radio" name="sc" value="here"> هنا بس</label>
+ <label><input type="checkbox" id="fsave" checked> احفظها في قاموس القناة (تتصحح لحالها في الفيديوهات الجاية)</label>
+ <div class="row"><button value="ok" class="p">تمام</button><button value="no">إلغاء</button></div>
+</form></dialog>
+<dialog id="dcut"><form method="dialog">
+ <div id="cinfo" class="hint"></div>
+ <div class="row"><button value="listen" type="button" id="clisten">▶ اسمع اللي انقص</button><button value="restore" class="p">رجّعها</button><button value="no">إغلاق</button></div>
+</form></dialog>
+<audio id="a" src="/media/audio16k.wav?k=__KEY__" preload="auto"></audio>
+<script>
+const K="__KEY__";let S=null,sel=null,drag=null,cutNow=null,skipPrev=false,stopAt=null;const pick={};
+const sig=x=>x.kind+":"+x.k0+":"+x.k1+":"+x.a;
+const $=id=>document.getElementById(id),V=$("v"),A=$("a");
+const BUSY={restore:"يرجّع السكتة ويقص الفيديو من جديد...",remove:"يحذف الكلام ويقص الفيديو من جديد...",undo:"يتراجع..."};
+async function api(p,d){$("status").textContent=BUSY[p]||"لحظة...";const r=await fetch("/api/"+p+"?k="+K,{method:d?"POST":"GET",headers:{"Content-Type":"application/json","X-Montaji":K},body:d?JSON.stringify(Object.assign({rev:S&&S.rev},d)):undefined});const j=await r.json();if(r.status==409){S=j;sel=null;draw();$("status").textContent="⚠ "+j.error;return null}if(!r.ok){$("status").textContent="⚠ "+(j.error||"خطأ");return null}S=j;draw();return j}
+function fmt(t){const m=Math.floor(t/60),s=(t%60).toFixed(1).padStart(4,"0");return m+":"+s}
+function draw(){
+ const L=$("lines");L.innerHTML="";let line=null,last=null,ci=0;const cuts=S.cuts.slice().sort((a,b)=>a.at-b.at);
+ S.words.forEach((w,i)=>{
+  if(!line||w.s-last.e>0.5||line.n>=12){line={n:0,el:document.createElement("div")};line.el.className="ln";line.el.innerHTML='<span class="t">'+fmt(w.s)+'</span><span class="ws"></span>';L.appendChild(line.el)}
+  const ws=line.el.lastChild;
+  while(ci<cuts.length&&cuts[ci].at<=w.s+0.02){ws.appendChild(cutEl(cuts[ci]));ci++}
+  const s=document.createElement("span");s.className="w";s.textContent=w.w;s.dataset.i=i;ws.appendChild(s);ws.appendChild(document.createTextNode(" "));line.n++;last=w});
+ while(ci<cuts.length&&line){line.el.lastChild.appendChild(cutEl(cuts[ci]));ci++}
+ const g=Object.entries(S.glossary);$("gl").innerHTML=g.length?"قاموس القناة: "+g.map(([a,b])=>'<span>'+esc(a)+' ← <b>'+esc(b)+'</b><i data-w="'+esc(a)+'" title="شيلها">✕</i></span>').join(""):"";
+ const vname=S.video.name;if(!V.dataset.src||V.dataset.src!==vname+S.dur){const t=V.currentTime||0;V.src="/media/"+vname+"?k="+K+"&v="+Date.now();V.dataset.src=vname+S.dur;V.currentTime=t}
+ $("vlabel").textContent=S.video.fresh?"الفيديو مع الرسومات":"الفيديو بدون رسومات (فيه تعديلات ما انرندرت للحين)";
+ $("undo").disabled=!S.undo;$("part").disabled=!!S.busy||S.last_t==null;$("full").disabled=!!S.busy;
+ $("status").textContent=S.busy?(S.busy=="full"?"يرندر الفيديو كامل...":"يرندر المقطع..."):(S.error?"⚠ "+S.error:(S.log.length?"آخر تعديل: "+S.log[S.log.length-1]:""));
+ if(S.preview&&!S.busy&&!V.dataset.prev&&!skipPrev){V.dataset.prev=1;V.src="/media/preview.mp4?k="+K+"&v="+Date.now();V.play();$("vlabel").textContent="معاينة المقطع المعدّل";$("back").hidden=false}
+ const sug=S.sug||[];$("sug").hidden=!sug.length;$("sn").textContent=sug.length+" (حشو، تأتأة، إعادات، أصوات بدون كلام)";
+ $("sl").innerHTML=sug.map(x=>'<div class="it"><input type="checkbox" data-id="'+x.id+'" data-sig="'+sig(x)+'"'+((sig(x) in pick?pick[sig(x)]:x.on)?" checked":"")+'><span class="pill">'+x.label+'</span><span class="c" data-at="'+x.at+'">'+esc(x.ctx).replace("«","<b>«").replace("»","»</b>")+(x.why?' <span class="y">'+esc(x.why)+'</span>':'')+'</span><button data-play="'+x.id+'">▶</button></div>').join("");
+ sug.forEach(x=>{for(let i=x.i0;i<=x.i1;i++){const e=document.querySelector('.w[data-i="'+i+'"]');if(e)e.classList.add("sg")}});
+ paintSel();if(window.sugCount)sugCount();
+}
+function sugCount(){const n=document.querySelectorAll('#sl input:checked').length;$("sapply").textContent="قص المحدد ("+n+")";$("sapply").disabled=!n}
+function esc(s){return s.replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
+function cutEl(c){const b=document.createElement("button");b.className="cut";b.textContent="✂ "+c.len.toFixed(1)+"ث";b.onclick=e=>{e.stopPropagation();openCut(c)};return b}
+function paintSel(){document.querySelectorAll(".w").forEach(e=>{const i=+e.dataset.i;e.classList.toggle("sel",!!sel&&i>=sel[0]&&i<=sel[1])});
+ if(sel){$("bar").style.display="flex";$("bq").textContent=S.words.slice(sel[0],sel[1]+1).map(w=>w.w).join(" ")}else $("bar").style.display="none"}
+$("lines").addEventListener("mousedown",e=>{const t=e.target.closest(".w");if(!t)return;const i=+t.dataset.i;
+ if(e.shiftKey&&sel){sel=[Math.min(sel[0],i),Math.max(sel[1],i)];paintSel();return}drag=i;sel=[i,i];paintSel()});
+$("lines").addEventListener("mouseover",e=>{if(drag==null)return;const t=e.target.closest(".w");if(!t)return;const i=+t.dataset.i;sel=[Math.min(drag,i),Math.max(drag,i)];paintSel()});
+addEventListener("mouseup",e=>{if(drag!=null&&sel&&sel[0]==sel[1]&&e.target.closest(".w")){play(sel[0])}drag=null});
+function play(i){stopAt=null;backToMain();V.currentTime=Math.max(0,S.words[i].s-0.15);V.play()}
+function backToMain(){if(V.dataset.prev){delete V.dataset.prev;V.src="/media/"+S.video.name+"?k="+K+"&v="+Date.now();$("back").hidden=true}}
+$("back").onclick=()=>{skipPrev=true;backToMain();draw()};
+$("bx").onclick=()=>{sel=null;paintSel()};$("bplay").onclick=()=>play(sel[0]);
+document.querySelectorAll('input[name=sc]').forEach(r=>r.onchange=()=>{$("fsave").disabled=r.value=="here"&&r.checked;if($("fsave").disabled)$("fsave").checked=false});
+$("bfix").onclick=()=>{document.querySelector('input[name=sc][value=all]').checked=true;$("fsave").disabled=false;$("fsave").checked=true;const t=$("bq").textContent;$("fwrong").textContent=t;$("ftext").value=t;$("dfix").showModal();$("ftext").select()};
+$("dfix").addEventListener("close",async()=>{if($("dfix").returnValue!=="ok")return;const sc=document.querySelector('input[name=sc]:checked').value;
+ const a=S.words[sel[0]],b=S.words[sel[1]];await api("fix",{k0:a.k,k1:b.k,wrong:$("fwrong").textContent,text:$("ftext").value,scope:sc,save:$("fsave").checked&&sc=="all"});sel=null;paintSel()});
+$("bdel").onclick=async()=>{const t=$("bq").textContent;if(!confirm("تحذف «"+t+"» من الفيديو؟ (تقدر تتراجع)"))return;const a=S.words[sel[0]],b=S.words[sel[1]];sel=null;await api("remove",{k0:a.k,k1:b.k})};
+function openCut(c){cutNow=c;$("cinfo").textContent="انقصّت هنا "+c.len.toFixed(2)+" ثانية عند "+fmt(c.at)+". اسمعها مع ثانية قبلها وبعدها.";$("dcut").showModal()}
+$("clisten").onclick=()=>{const c=cutNow;V.pause();A.currentTime=Math.max(0,c.a-1.2);A.play();const stop=c.b+1.2;A.ontimeupdate=()=>{if(A.currentTime>=stop){A.pause();A.ontimeupdate=null}}};
+$("dcut").addEventListener("close",async()=>{A.pause();if($("dcut").returnValue==="restore")await api("restore",{j:cutNow.j})});
+$("sl").addEventListener("change",e=>{if(e.target.dataset.sig)pick[e.target.dataset.sig]=e.target.checked;sugCount()});
+V.addEventListener("timeupdate",()=>{if(stopAt!=null&&V.currentTime>=stopAt){V.pause();stopAt=null}});
+V.addEventListener("seeking",()=>{if(stopAt!=null&&V.currentTime<stopAt-30)stopAt=null});
+$("sl").addEventListener("click",e=>{const b=e.target.closest("button[data-play]"),c=e.target.closest(".c");
+ if(b){const x=S.sug.find(s=>s.id==b.dataset.play);backToMain();V.currentTime=Math.max(0,x.at-1.2);stopAt=x.at+x.len+1.2;V.play()}
+ if(c){backToMain();V.currentTime=Math.max(0,+c.dataset.at-0.3)}});
+$("sapply").onclick=()=>{const ids=[...document.querySelectorAll('#sl input:checked')].map(i=>+i.dataset.id);if(ids.length)api("fillers",{ids})};
+$("undo").onclick=()=>api("undo",{});$("part").onclick=()=>{delete V.dataset.prev;skipPrev=false;api("render",{mode:"part"})};$("full").onclick=()=>api("render",{mode:"full"});
+$("gl").addEventListener("click",e=>{const i=e.target.closest("i[data-w]");if(i&&confirm("تشيل «"+i.dataset.w+"» من القاموس؟"))api("glossary_remove",{wrong:i.dataset.w})});
+function tick(){if(S&&!V.dataset.prev){const t=V.currentTime;document.querySelectorAll(".w.now").forEach(e=>e.classList.remove("now"));
+ let lo=0,hi=S.words.length-1,f=-1;while(lo<=hi){const m=(lo+hi)>>1;if(S.words[m].s<=t){f=m;lo=m+1}else hi=m-1}
+ if(f>=0&&t<=S.words[f].e+0.25){const e=document.querySelector('.w[data-i="'+f+'"]');if(e)e.classList.add("now")}}requestAnimationFrame(tick)}
+setInterval(()=>{if(S&&S.busy)api("state")},1500);
+addEventListener("keydown",e=>{if(e.target.tagName==="INPUT")return;if(e.key===" "){e.preventDefault();V.paused?V.play():V.pause()}if(e.key==="Escape"){sel=null;paintSel()}if((e.metaKey||e.ctrlKey)&&e.key==="z"){e.preventDefault();api("undo",{})}});
+const BUSY2={fillers:"يقص المحدد ويقص الفيديو من جديد..."};Object.assign(BUSY,BUSY2);
+api("state").then(()=>{sugCount();tick()});
+</script></body></html>
+"""
