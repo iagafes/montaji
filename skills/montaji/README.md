@@ -76,6 +76,7 @@ python3 montaji/montaji.py install codex
 | `montaji fillers <work> --apply auto` | يشيل «اممم» والتأتأة والجملة اللي أعدتها. وكل قصّة ترجع |
 | `montaji shorts <work>` · `montaji short <work> 12 18 --name x` | جمل الفيديو الطويل مرقّمة، وتطلّع منها شورت عمودي على الوجه. التصحيح يمشي على كل الشورتات |
 | `montaji upload <work>` | ملف ترجمة `captions.srt` كامل، وفصول يوتيوب، ووصف جاهز للنسخ |
+| `montaji moments <work>` · `montaji cover <work> --text "..."` | أحسن لقطات للكفر، وكفر الريل (العنوان يبين في شبكة البروفايل)، و3 أفكار ثمبنيل يوتيوب |
 | `montaji cuts <work>` · `restore` · `remove` · `undo` | تعرض القصّات، ترجّعها، تحذف كلام، تتراجع |
 | `montaji setup` | صفحة الإعداد: الشكل الأساسي، والكابشن، وألوانك (أو من رابط)، والحركات، وصفحة التأثيرات |
 | `montaji profile` · `profile set format youtube` | اختياراتك المحفوظة، وتغييرها من المحادثة |

@@ -405,6 +405,52 @@ def cmd_upload(a):
     print(f"UPLOAD {out}")
 
 
+def cmd_moments(a):
+    from . import cover
+    w = Path(a.work).expanduser()
+    if a.n < 1:
+        raise ValueError("-n must be 1 or more")
+    ms = cover.moments(w, a.n)
+    if not ms:
+        raise ValueError("no frames could be read from the cut video")
+    for i, m in enumerate(ms, 1):
+        print(f"{i}  {m['t']:6.2f}s  score {m['score']:.2f}  {'face' if m['face'] else 'no face'}")
+    print(f"SHEET {cover.moments_sheet(w, ms, w / 'cover' / 'moments.jpg')}")
+
+
+def cmd_cover(a):
+    from . import cover
+    w = Path(a.work).expanduser()
+    hi = [h.strip() for h in a.hi.split(",") if h.strip()] if a.hi else None
+    kinds = ["reel", "youtube"] if a.kind == "both" else [a.kind]
+    best = None
+
+    def pick(given):
+        nonlocal best
+        if given is not None:
+            return given
+        if best is None:
+            ms = cover.moments(w, 1)
+            if not ms:
+                raise ValueError("couldn't read any frame from the cut video")
+            best = ms[0]["t"]
+        return best
+
+    if "reel" in kinds:
+        t = pick(a.at)
+        r = cover.reel_cover(w, t, a.text, hi, a.theme)
+        print(f"COVER {r['cover']}\nCHECK {r['check']}\nframe {t:.2f}s")
+        if a.video:
+            v = Path(a.video).expanduser()
+            print(f"VIDEO {cover.into_video(v, Path(r['cover']), v.with_name(v.stem + '-cover' + v.suffix))}")
+    if "youtube" in kinds:
+        t = pick(a.yt_at if a.yt_at is not None else a.at)
+        r = cover.thumbnails(w, t, a.yt_text or a.text, hi, a.big, a.theme, not a.no_cutout)
+        for k, f in r["thumbs"].items():
+            print(f"THUMB {k} {f}")
+        print(f"SHEET {r['sheet']}\nframe {t:.2f}s")
+
+
 def cmd_undo(a):
     from . import edit
     lab = edit.Work(a.work).undo()
@@ -558,6 +604,23 @@ def main(argv=None):
     sh1.add_argument("--name")
     sh1.add_argument("--format", choices=["reel", "youtube", "square"], default="reel")
     sh1.set_defaults(f=cmd_short)
+    mo = sub.add_parser("moments", help="best frames for a cover (clear face, sharp, lit) + a numbered sheet")
+    mo.add_argument("work")
+    mo.add_argument("-n", type=int, default=6)
+    mo.set_defaults(f=cmd_moments)
+    co = sub.add_parser("cover", help="reel cover (title inside the profile-grid square) and/or 3 YouTube thumbnails")
+    co.add_argument("work")
+    co.add_argument("--kind", choices=["reel", "youtube", "both"], default="both")
+    co.add_argument("--text", help="the title; default: the first title in the plan, else the first spoken words")
+    co.add_argument("--hi", help="comma-separated words in the accent colour")
+    co.add_argument("--big", help="the one big word/number for thumbnail C")
+    co.add_argument("--at", type=float, help="frame time in seconds (default: the best moment)")
+    co.add_argument("--yt-at", type=float, help="a different frame for the thumbnails")
+    co.add_argument("--yt-text", help="a different (shorter) title for the thumbnails")
+    co.add_argument("--theme")
+    co.add_argument("--no-cutout", action="store_true", help="never cut the person out, even when a model exists")
+    co.add_argument("--video", help="finished reel: also write a copy whose first frames are the cover")
+    co.set_defaults(f=cmd_cover)
     up = sub.add_parser("upload", help="captions.srt + chapters + description for YouTube")
     up.add_argument("work")
     up.set_defaults(f=cmd_upload)
