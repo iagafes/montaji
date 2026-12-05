@@ -24,9 +24,9 @@
 <td width="25%" align="center" valign="top"><img src="docs/card-screen.gif" width="100%" alt=""><br><b>🖥️ زوم على تسجيل الشاشة</b><br><sub>يقرّب لحاله على التغيّرات الواضحة في الشاشة</sub><br>«زوم على تسجيل الشاشة»</td>
 </tr><tr>
 <td width="25%" align="center" valign="top"><img src="docs/card-youtube.gif" width="100%" alt=""><br><b>▶️ يوتيوب عريض ومربع</b><br><sub>نفس الفيديو بمقاس ثاني، وخلفية ضبابية لو اختلفت الأبعاد كثير</sub><br>«سوّه يوتيوب» أو «سوّه مربع»</td>
-<td width="25%" align="center" valign="top"><img src="docs/review.png" width="100%" alt=""><br><b>✂️ صفحة مراجعة</b><br><sub>تصحح الكلام، وتحذف أو ترجّع أي قصّة</sub><br>«افتح صفحة المراجعة»</td>
-<td width="25%" align="center" valign="top"><img src="docs/style.png" width="100%" alt=""><br><b>🎨 يتعلم ستايلك</b><br><sub>ألوانك من شعارك أو من رابط قناتك</sub><br>«هذا رابط قناتي، خذ ستايله»</td>
-<td width="25%" align="center" valign="top"><img src="docs/moves.gif" width="100%" alt=""><br><b>✨ بنك حركات</b><br><sub>دخول وتأثير وخروج، وأشكال تنرسم</sub><br>«ورني بنك الحركات»</td>
+<td width="25%" align="center" valign="top"><img src="docs/card-review.png" width="100%" alt=""><br><b>✂️ صفحة مراجعة</b><br><sub>تصحح الكلام، وتحذف أو ترجّع أي قصّة</sub><br>«افتح صفحة المراجعة»</td>
+<td width="25%" align="center" valign="top"><img src="docs/card-style.png" width="100%" alt=""><br><b>🎨 يتعلم ستايلك</b><br><sub>ألوانك من شعارك أو من رابط قناتك</sub><br>«هذا رابط قناتي، خذ ستايله»</td>
+<td width="25%" align="center" valign="top"><img src="docs/card-moves.gif" width="100%" alt=""><br><b>✨ بنك حركات</b><br><sub>دخول وتأثير وخروج، وأشكال تنرسم</sub><br>«ورني بنك الحركات»</td>
 </tr></table>
 
 ومعها: **شورتات** من الفيديو الطويل، و**ملف ترجمة وفصول يوتيوب**، وقاموس قناتك اللي يحفظ تصحيحاتك.
@@ -45,13 +45,17 @@
 
 ### الطريقة الأسهل: رسالة وحدة
 
-انسخ هالرسالة (زر النسخ على يمين المربع)، والصقها في محادثة جديدة في Claude Code أو Codex:
+انسخ هالرسالة (زر النسخ على يمين المربع)، والصقها في محادثة جديدة في Claude Code أو Codex. هي بالإنجليزي عشان تنقرا صح داخل المربع، والمساعد يرد عليك بالعربي:
+
+<div dir="ltr">
 
 ```text
-ثبّت لي مونتاجي من https://github.com/iagafes/montaji
-اتبع خطوات «التثبيت اليدوي» في صفحته بالترتيب لين يطبع doctor كلمة ready
-وبعدها افتح لي صفحة إعداد مونتاجي
+Install montaji from https://github.com/iagafes/montaji
+Follow the "التثبيت اليدوي" (manual install) steps in its README, in order, until doctor prints ready.
+Then open the montaji setup page for me. Talk to me in Arabic.
 ```
+
+</div>
 
 المساعد يحمّله ويثبّته ويجهّز الناقص، وأنت بس توافق على الخطوات اللي يطلبها. أول مرة تاخذ كم دقيقة.
 
