@@ -44,7 +44,7 @@
 
 ## مفاتيح مشتركة
 - `pos`: واحد من `top` / `upper` / `center` / `lower` / `bottom`، أو `[x, y]` من 0 إلى 1. إذا حددته، الحارس ما يحرّكه.
-- `enter` / `fx` / `exit`: من بنك الحركات (`montaji moves`).
+- `enter` / `fx` / `exit`: من مكتبة المؤثرات (`montaji moves`).
 - `sfx`: صوت هالعنصر. `"none"` يشيله، أو تكتب اسم صوت من `montaji sounds`، أو `{"name": "boom", "vol": 0.6}`.
 - `size` / `color` / `box` / `shadow` / `glow` / `stroke`: تغيّر إعدادات الثيم لهالعنصر بس.
   - الألوان: كود hex أو اسم من ألوان الثيم (`accent` / `accent2` / `ink` / `text` / `panel`).

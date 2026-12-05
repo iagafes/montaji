@@ -267,7 +267,7 @@ def _html(cards, theme) -> str:
             for s, n, d, v in items)
         secs.append(f'<section><h2>{title}</h2><p class="sub">{sub}</p><div class="grid">{cells}</div></section>')
     return f"""<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>بنك حركات مونتاجي</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>مكتبة مؤثرات مونتاجي</title>
 <style>
 :root{{--acc:{c['accent']};--acc2:{c['accent2']};--bg:#0d1016;--card:#161b24;--line:#232a36;--tx:#e9edf3;--mut:#8a94a6}}
 @media (prefers-color-scheme: light){{:root{{--bg:#f4f1ec;--card:#fff;--line:#e4ded4;--tx:#1d2027;--mut:#6b7280}}}}
@@ -288,7 +288,7 @@ code{{display:block;direction:ltr;text-align:left;background:var(--card);border:
 .btn.ghost{{background:transparent;color:var(--tx);border:1px solid var(--line)}}.toast{{color:var(--acc2);font-size:13px;min-height:1em}}
 .snd{{display:inline-flex;gap:6px;align-items:center;font-size:13px;color:var(--mut);margin-top:6px;cursor:pointer}}
 </style></head><body>
-<header><h1>بنك حركات مونتاجي</h1><label class="snd"><input type="checkbox" id="snd" checked> اسمع صوت الحركة لما تضغطها 🔊</label><p>اضغط أي بطاقة عشان تختارها. تقدر تختار دخول وخروج، وتأثير أو أكثر، وتحت ينكتب لك سطر جاهز تنسخه وتلصقه في الخطة، أو ترسله للمساعد (Claude أو ChatGPT).</p></header>
+<header><h1>مكتبة مؤثرات مونتاجي</h1><label class="snd"><input type="checkbox" id="snd" checked> اسمع صوت الحركة لما تضغطها 🔊</label><p>اضغط أي بطاقة عشان تختارها. تقدر تختار دخول وخروج، وتأثير أو أكثر، وتحت ينكتب لك سطر جاهز تنسخه وتلصقه في الخطة، أو ترسله للمساعد (Claude أو ChatGPT).</p></header>
 {''.join(secs)}
 <div class="dock"><div class="in">
 <div class="slots"><span class="slot">دخول: <b id="s-enter">pop</b></span><span class="slot">تأثير: <b id="s-fx">—</b></span><span class="slot">خروج: <b id="s-exit">fade</b></span><span class="slot">شكل: <b id="s-shape">—</b></span></div>

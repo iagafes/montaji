@@ -26,7 +26,7 @@
 <td width="25%" align="center" valign="top"><img src="docs/card-wide.gif" width="100%" alt=""><br><b>▶️ يوتيوب عريض ومربع</b><br><sub>نفس الفيديو بمقاس ثاني، وخلفية ضبابية لو اختلفت الأبعاد كثير</sub><br>«سوّه يوتيوب» أو «سوّه مربع»</td>
 <td width="25%" align="center" valign="top"><img src="docs/card-review.png" width="100%" alt=""><br><b>✂️ صفحة مراجعة</b><br><sub>تصحح الكلام، وتحذف أو ترجّع أي قصّة</sub><br>«افتح صفحة المراجعة»</td>
 <td width="25%" align="center" valign="top"><img src="docs/card-style.png" width="100%" alt=""><br><b>🎨 يتعلم ستايلك</b><br><sub>ألوانك من شعارك أو من رابط قناتك</sub><br>«هذا رابط قناتي، خذ ستايله»</td>
-<td width="25%" align="center" valign="top"><img src="docs/card-moves.gif" width="100%" alt=""><br><b>✨ بنك حركات</b><br><sub>دخول وتأثير وخروج، وأشكال تنرسم</sub><br>«ورني بنك الحركات»</td>
+<td width="25%" align="center" valign="top"><img src="docs/card-moves.gif" width="100%" alt=""><br><b>✨ مكتبة المؤثرات</b><br><sub>دخول وتأثير وخروج، وأشكال تنرسم</sub><br>«ورني المؤثرات»</td>
 </tr></table>
 
 <img src="docs/card-cover.png" width="100%" alt="">
@@ -225,7 +225,7 @@ python3 ~/.claude/skills/montaji/montaji.py doctor
 | `broll <work> <folder>` | يجهّز لقطات B-roll |
 | `setup` · `shortcut` | صفحة الإعداد · اختصارها على سطح المكتب |
 | `profile` | اختياراتك المحفوظة |
-| `gallery` | بنك الحركات |
+| `gallery` | مكتبة المؤثرات |
 | `theme-from logo.png name` | ثيم من ألوان شعارك |
 | `deps` · `doctor` | يثبّت المكتبات · يفحص إن الجهاز جاهز |
 
