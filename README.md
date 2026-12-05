@@ -5,9 +5,35 @@
 <p align="center"><b>مونتاجي ياخذ فيديو كلامك للكاميرا، ويرجّعه لك ريل أو فيديو يوتيوب جاهز للنشر.</b><br>
 يشتغل داخل <b>Claude Code</b> و<b>Codex</b>، على كمبيوترك، ومجاني بالكامل.</p>
 
-<p align="center"><a href="#start"><b>⬇️ ثبّته الحين</b></a> · <a href="#say"><b>💬 وش أقوله؟</b></a> · <a href="#update"><b>🔄 التحديث</b></a></p>
+<p align="center"><a href="#start"><b>⬇️ ثبّته الحين</b></a> · <a href="#what"><b>🎬 وش يسوي؟</b></a> · <a href="#say"><b>💬 وش أقوله؟</b></a> · <a href="#update"><b>🔄 التحديث</b></a></p>
 
 <p align="center"><sub>من تطوير عبدالله الغفيص · <a href="https://www.youtube.com/@agafes">يوتيوب</a> · <a href="https://www.tiktok.com/@agafes">تيك توك</a> · <a href="https://www.instagram.com/agafes/">انستقرام</a></sub></p>
+
+---
+
+<a id="what"></a>
+
+## 🎬 وش يسوي مونتاجي؟
+
+اكتب الجملة اللي تحت كل كرت، والمساعد يكمّل.
+
+<table width="100%"><tr>
+<td width="25%" align="center" valign="top"><img src="docs/card-reel.gif" width="100%" alt=""><br><b>🎙️ ريل من كلامك</b><br><sub>يقص السكتات، ويحط العناوين والكابشن</sub><br>«مونتاجي، منتج هالمقطع»</td>
+<td width="25%" align="center" valign="top"><img src="docs/card-captions.gif" width="100%" alt=""><br><b>🔤 كابشن عربي بـ6 أشكال</b><br><sub>الكلمة اللي تنقال تتلوّن مع صوتك</sub><br>«خلّ الكابشن الكلمة بخلفية»</td>
+<td width="25%" align="center" valign="top"><img src="docs/card-broll.gif" width="100%" alt=""><br><b>🎬 لقطات B-roll</b><br><sub>يحطها على الكلام اللي يناسبها</sub><br>«عندي لقطات في هالمجلد»</td>
+<td width="25%" align="center" valign="top"><img src="docs/card-screen.gif" width="100%" alt=""><br><b>🖥️ زوم على تسجيل الشاشة</b><br><sub>يقرّب لحاله على التغيّرات الواضحة في الشاشة</sub><br>«زوم على تسجيل الشاشة»</td>
+</tr><tr>
+<td width="25%" align="center" valign="top"><img src="docs/card-youtube.gif" width="100%" alt=""><br><b>▶️ يوتيوب عريض ومربع</b><br><sub>نفس الفيديو بمقاس ثاني، وخلفية ضبابية لو اختلفت الأبعاد كثير</sub><br>«سوّه يوتيوب» أو «سوّه مربع»</td>
+<td width="25%" align="center" valign="top"><img src="docs/review.png" width="100%" alt=""><br><b>✂️ صفحة مراجعة</b><br><sub>تصحح الكلام، وتحذف أو ترجّع أي قصّة</sub><br>«افتح صفحة المراجعة»</td>
+<td width="25%" align="center" valign="top"><img src="docs/style.png" width="100%" alt=""><br><b>🎨 يتعلم ستايلك</b><br><sub>ألوانك من شعارك أو من رابط قناتك</sub><br>«هذا رابط قناتي، خذ ستايله»</td>
+<td width="25%" align="center" valign="top"><img src="docs/moves.gif" width="100%" alt=""><br><b>✨ بنك حركات</b><br><sub>دخول وتأثير وخروج، وأشكال تنرسم</sub><br>«ورني بنك الحركات»</td>
+</tr></table>
+
+ومعها: **شورتات** من الفيديو الطويل، و**ملف ترجمة وفصول يوتيوب**، وقاموس قناتك اللي يحفظ تصحيحاتك.
+
+### 🛣️ نشتغل عليها
+
+كفر الريل وثمبنيل يوتيوب · مونتاج مقاطع بلا كلام على الإيقاع · شرح موقع أو تطبيق داخل جوال أو لابتوب · بودكاست بكاميرتين · فيلم موشن من نص · شرح جهاز كآلة ترتسم وتشتغل
 
 ---
 
@@ -97,12 +123,6 @@
 <p align="center"><img src="docs/captions.png" alt="أشكال الكابشن: مربع، بدون مربع، بحدود، الكلمة بخلفية، زجاجي، كلمة كلمة" width="90%"></p>
 
 الكلمة اللي تنقال تتلوّن مع صوتك، والكابشن العربي ينكتب صح ومتصل.
-
-## ✨ بنك حركات يتركّب على بعض
-
-<p align="center"><img src="docs/moves.gif" alt="أمثلة من بنك الحركات: دخول، كلمة كلمة، سهم، رقم، دائرة، لمعة" width="70%"></p>
-
-كل عنوان تختار له **دخول** و**تأثير** و**خروج**، ومعها أشكال تنرسم قدامك (أسهم، دوائر، علامة صح…)، وانتقالات، ومؤثرات صوتية تتولّد بالكود.
 
 ---
 
