@@ -57,24 +57,41 @@ def read_wav(path: str) -> tuple[np.ndarray, int]:
 
 
 # ---------------- speech to text ----------------
-def transcribe(wav: str, key: str, lang="ar", model="turbo") -> list[dict]:
-    """Word-level transcript [{w, s, e}] (seconds, source timeline). Cached by file hash."""
+def transcribe(wav: str, key: str, lang="ar", model="turbo", force=False) -> list[dict]:
+    """Word-level transcript [{w, s, e}] (seconds, source timeline). Cached by file hash.
+    Next to it a small file keeps how sure the model was about each sentence (see segment_stats)."""
     CACHE.mkdir(parents=True, exist_ok=True)
     cf = CACHE / f"{key}-{lang}-{model}.json"
-    if cf.exists():
+    if cf.exists() and not force:
         return json.loads(cf.read_text(encoding="utf-8"))
     import whisper  # heavy import only when needed
     m = whisper.load_model(model)
     res = m.transcribe(wav, language=lang, word_timestamps=True, fp16=False,
                        condition_on_previous_text=False, verbose=None)
-    words = []
+    words, segs = [], []
     for seg in res["segments"]:
+        segs.append({"s": round(seg["start"], 3), "e": round(seg["end"], 3), "text": seg["text"].strip(),
+                     "lp": round(float(seg.get("avg_logprob", 0)), 3), "ns": round(float(seg.get("no_speech_prob", 0)), 3),
+                     "cr": round(float(seg.get("compression_ratio", 0)), 3),
+                     "words": [{"w": w["word"].strip(), "s": round(w["start"], 3), "e": round(w["end"], 3),
+                                "p": round(float(w.get("probability", 1)), 3)} for w in seg.get("words", [])]})
         for w in seg.get("words", []):
             t = w["word"].strip()
             if t:
                 words.append({"w": t, "s": round(w["start"], 3), "e": round(w["end"], 3)})
     cf.write_text(json.dumps(words, ensure_ascii=False), encoding="utf-8")
+    (CACHE / f"{key}-{lang}-{model}.segs.json").write_text(json.dumps(segs, ensure_ascii=False), encoding="utf-8")
     return words
+
+
+def segment_stats(wav: str, key: str, lang="ar", model="turbo") -> list[dict]:
+    """Per sentence: start, end, text, lp (average log-probability: lower = less sure), ns (chance it is not
+    speech), cr (compression ratio: high = the same phrase looping). Listens again if the video was
+    transcribed before this was kept."""
+    sf = CACHE / f"{key}-{lang}-{model}.segs.json"
+    if not sf.exists():
+        transcribe(wav, key, lang, model, force=True)
+    return json.loads(sf.read_text(encoding="utf-8"))
 
 
 # ---------------- silence trimming ----------------
@@ -87,6 +104,16 @@ def _snap(env: np.ndarray, hop: float, t: float, radius=0.06) -> float:
     return (i0 + int(np.argmin(env[i0:i1]))) * hop
 
 
+def pause_threshold(db: np.ndarray) -> float:
+    """Level (dB) under which a stretch counts as a pause. In a quiet room that is 30 dB under the loud speech.
+    Street or crowd noise sits closer than that to the speech, so the threshold also has to rise above the noise
+    floor (the quietest tenth of the recording), or no pause is ever found."""
+    loud, floor = float(np.percentile(db, 90)), float(np.percentile(db, 10))
+    thr = max(loud - 30, -50)
+    thr = max(thr, floor + 4.0)
+    return min(thr, loud - 12)
+
+
 def keep_segments(words: list[dict], wav: str, dur: float, gap=0.35, pad_in=0.07, pad_out=0.12) -> list[tuple[float, float]]:
     """Spans to keep. Pauses are found from the audio level (speech-to-text
     timestamps stretch over pauses, so they are not trusted for this)."""
@@ -96,7 +123,7 @@ def keep_segments(words: list[dict], wav: str, dur: float, gap=0.35, pad_in=0.07
     m = len(x) // n
     db = 10 * np.log10(np.mean(x[: m * n].reshape(m, n) ** 2, axis=1) + 1e-10)
     db = np.convolve(db, np.ones(3) / 3, "same")
-    thr = max(np.percentile(db, 90) - 30, -50)
+    thr = pause_threshold(db)
     quiet = db < thr
     segs, start, i = [], 0.0, 0
     while i < m:

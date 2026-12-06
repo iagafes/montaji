@@ -7,6 +7,7 @@
   montaji fix WORK "خطأ" "صح" [--once]   fix a word everywhere + remember it (glossary)
   montaji glossary [add|remove] ...     channel glossary
   montaji fillers WORK [--apply auto|all|ids]   fillers, stutters, retakes
+  montaji clean WORK [--apply auto|all|ids]     garbled / mumbled / looping stretches
   montaji shorts WORK · short WORK FROM [TO] [--name N]   shorts from a long video
   montaji upload WORK                   captions.srt + chapters.txt + description.txt
   montaji cuts WORK · restore WORK N.. · remove WORK --from S --to E · undo WORK
@@ -24,6 +25,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import json
 import shutil
 import sys
@@ -94,9 +96,17 @@ def cmd_start(a):
         segs = [tuple(x) for x in old["segments"]]
     else:
         segs = media.keep_segments(words, str(wav), info["dur"], gap=a.gap or 0.35)
+        try:  # drop a tap / breath / noise before the first sure word and after the last one
+            from . import clean
+            segs = clean.trim_edges(segs, media.segment_stats(str(wav), media.file_hash(str(src)), a.lang, a.model))
+        except Exception as e:
+            print(f"note: edge trim skipped ({e})", file=sys.stderr)
     segs = media.grid(segs, fps)
     kept = sum(b - a_ for a_, b in segs)
     print(f"cutting pauses: {info['dur']:.1f}s -> {kept:.1f}s ({len(segs)} pieces)", file=sys.stderr)
+    if not a.no_cut and info["dur"] >= 30 and kept > 0.93 * info["dur"]:
+        print("note: almost nothing was cut (noisy room or non-stop talking). Read transcript.txt and cut the "
+              "stumbles, repeats and side talk by hand: montaji remove WORK --from S --to E", file=sys.stderr)
     media.cut(str(src), segs, str(work / "cut.mov"), fps, max_h=int(H * 1.0))
     (work / "cut_proxy.mp4").unlink(missing_ok=True)
     (work / "project.json").write_text(json.dumps({"source": str(src), "cut": "cut.mov", "fps": fps,
@@ -351,6 +361,42 @@ def cmd_remove(a):
     print("removed: " + " ".join(x["w"] for x in pick))
 
 
+def cmd_clean(a):
+    from . import clean, edit
+    w = edit.Work(a.work)
+    proj = json.loads((w.dir / "project.json").read_text(encoding="utf-8"))
+    stats = media.segment_stats(str(w.dir / "audio16k.wav"), media.file_hash(proj["source"]), a.lang, a.model)
+    key = media.file_hash(proj["source"])
+    print(f"listening again with {a.check_model} to compare...", file=sys.stderr)
+    second = media.transcribe(str(w.dir / "audio16k.wav"), key, a.lang, a.check_model)
+    sug = clean.find(w, stats, second)  # ids count every sentence, so they match whatever is shown
+    if not a.apply:
+        shown = sug if a.all else [x for x in sug if x["why"]]
+        if not shown:
+            print("nothing unclear")
+        for x in shown:
+            print(f"{x['id']:>3} {'✓' if x['on'] else ' '} {x['at']:6.1f}-{x['to']:<6.1f} {x['text']}\n      ↳ {x['second'] or '(nothing)'}   [{x['why']}]")
+        if shown:
+            print("✓ = low agreement + low word confidence. apply: montaji clean WORK --apply auto   (or --apply 1 4, or --apply 8-14 = sentences 8 to 14, or all = every flagged one). "
+                  "Listen to the unticked ones first.")
+        return
+    if a.apply == ["auto"]:
+        picks = [x for x in sug if x["on"]]
+    elif a.apply == ["all"]:
+        picks = [x for x in sug if x["why"]]
+    else:
+        picks = []
+        for tok in a.apply:  # «5» one sentence · «8-14» sentences 8 to 14 and the junk after them
+            if not re.fullmatch(r"\d+(-\d+)?", tok):
+                raise ValueError(f"invalid sentence number or range: {tok}")
+            lo, _, hi = tok.partition("-")
+            ids_ = {x["id"] for x in sug}
+            if int(lo) not in ids_ or (hi and (int(hi) not in ids_ or int(hi) < int(lo))):
+                raise ValueError(f"no such sentence or range: {tok}")
+            picks.append(clean.span(sug, int(lo), int(hi)) if hi else next(x for x in sug if x["id"] == int(lo)))
+    print(clean.apply(w, picks) if picks else "nothing to cut")
+
+
 def cmd_fillers(a):
     from . import edit, fillers
     w = edit.Work(a.work)
@@ -590,6 +636,14 @@ def main(argv=None):
     rm.add_argument("--from", dest="start", type=float, required=True)
     rm.add_argument("--to", dest="end", type=float, required=True)
     rm.set_defaults(f=cmd_remove)
+    cl = sub.add_parser("clean", help="find mumbled / garbled / looping stretches the speech-to-text was unsure about; --apply cuts them")
+    cl.add_argument("work")
+    cl.add_argument("--apply", nargs="+", help="auto (the ✓ ones) · all · or ids")
+    cl.add_argument("--lang", default="ar")
+    cl.add_argument("--model", default="turbo")
+    cl.add_argument("--all", action="store_true", help="list every sentence with both versions (to read before cutting by hand)")
+    cl.add_argument("--check-model", default="medium", help="second opinion (a different model)")
+    cl.set_defaults(f=cmd_clean)
     fl = sub.add_parser("fillers", help="find «اممم», stutters and retakes; --apply cuts them (undoable)")
     fl.add_argument("work")
     fl.add_argument("--apply", nargs="+", help="auto (the ✓ ones) · all · or ids")

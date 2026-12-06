@@ -21,6 +21,11 @@ _END = {"خلاص", "اوكي", "اوك", "تمام", "كت", "ok", "okay", "cut
 KIND = {"filler": "حشو", "stutter": "تأتأة", "retake": "إعادة", "sound": "صوت بدون كلام"}
 
 
+def _same(a: str, b: str) -> bool:
+    """Same word, allowing for the speech-to-text hearing it a little differently."""
+    return bool(a) and bool(b) and (a == b or (min(len(a), len(b)) >= 3 and SequenceMatcher(None, a, b).ratio() >= 0.8))
+
+
 def find(work: Work) -> list[dict]:
     cw = work.cut_words()
     n = len(cw)
@@ -36,10 +41,10 @@ def find(work: Work) -> list[dict]:
     while i < n:
         best = None
         for j in range(i + 2, min(n, i + 13)):
-            if cw[j]["s"] - cw[i]["s"] > 8:
+            if cw[j]["s"] - cw[i]["s"] > 12:
                 break
             L = 0
-            while j + L < n and i + L < j and toks[i + L] and toks[i + L] == toks[j + L]:
+            while j + L < n and i + L < j and _same(toks[i + L], toks[j + L]):
                 L += 1
             chars = sum(len(t) for t in toks[i:i + L])
             # a retake: most of the first attempt is said again right after (a deliberate
@@ -52,7 +57,9 @@ def find(work: Work) -> list[dict]:
             src = work.words
             pause = src[cw[j]["k"]]["s"] - src[cw[j - 1]["k"]]["e"]  # before pauses were cut
             stalled = pause >= 0.3 or j - i < L or any(_SOUND.match(t) for t in toks[i:j])
-            add("retake", i, j - 1, L >= 5 or (L >= 3 and stalled), f"قالها مرتين: «{' '.join(w['w'] for w in cw[j:j + L])}…»")
+            only_fillers = all(_SOUND.match(toks[k]) and not cw[k]["w"].startswith(("أ", "إ")) for k in range(i + L, j))
+            extra = j - i - L  # words in the first attempt that are not said again
+            add("retake", i, j - 1, (L >= 5 and extra == 0) or (L >= 3 and stalled and extra <= 1 and only_fillers), f"قالها مرتين: «{' '.join(w['w'] for w in cw[j:j + L])}…»")
             i = j
         else:
             i += 1
