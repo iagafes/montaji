@@ -335,7 +335,8 @@ class Work:
             W, H = self.proj["size"]
             cut = self.dir / self.proj["cut"]
             tmp = cut.with_name("cut.tmp" + cut.suffix)
-            media.cut(self.proj["source"], self.segs, str(tmp), fps, max_h=H)
+            sw, sh = self.proj.get("source_size", [0, 0])
+            media.cut(self.proj["source"], self.segs, str(tmp), fps, max_h=media.cut_height(sw, sh, W, H))
             tmp.replace(cut)
             (self.dir / "cut_proxy.mp4").unlink(missing_ok=True)
         (self.dir / "source_words.json").write_text(json.dumps(self.words, ensure_ascii=False), encoding="utf-8")

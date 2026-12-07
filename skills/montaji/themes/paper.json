@@ -1,0 +1,96 @@
+{
+ "name": "paper",
+ "label": "مجلّة",
+ "about": "كريمي فاتح ونص أسود ولمسة أحمر، ستايل المجلات والأخبار الهادية",
+ "fonts": {
+  "title": "Almarai-ExtraBold",
+  "body": "Almarai-Bold",
+  "caption": "Almarai-ExtraBold"
+ },
+ "colors": {
+  "text": "#141414",
+  "accent": "#E63946",
+  "accent2": "#1D3557",
+  "ink": "#141414",
+  "panel": "#FAF6EE"
+ },
+ "title": {
+  "size": 96,
+  "color": "#141414",
+  "box": {
+   "kind": "solid",
+   "color": "#FAF6EE",
+   "opacity": 0.96,
+   "pad": 32
+  },
+  "enter": "wipe",
+  "fx": [
+   "tilt"
+  ],
+  "exit": "wipe",
+  "pos": "top"
+ },
+ "tag": {
+  "size": 50,
+  "color": "#FFFFFF",
+  "box": {
+   "kind": "solid",
+   "color": "accent",
+   "opacity": 1,
+   "pad": 18
+  },
+  "enter": "slide",
+  "exit": "fade",
+  "pos": "upper"
+ },
+ "note": {
+  "size": 56,
+  "color": "#141414",
+  "box": {
+   "kind": "solid",
+   "color": "#FAF6EE",
+   "opacity": 0.94,
+   "pad": 28
+  },
+  "enter": "rise",
+  "exit": "sink",
+  "pos": "center"
+ },
+ "number": {
+  "size": 160,
+  "color": "accent",
+  "box": {
+   "kind": "solid",
+   "color": "#FAF6EE",
+   "opacity": 0.96,
+   "pad": 28
+  },
+  "enter": "pop",
+  "exit": "shrink",
+  "pos": "center"
+ },
+ "shape": {
+  "color": "accent",
+  "width": 12,
+  "enter": "draw",
+  "exit": "fade"
+ },
+ "caption": {
+  "size": 60,
+  "color": "#141414",
+  "active": "accent",
+  "box": {
+   "kind": "solid",
+   "color": "#FAF6EE",
+   "opacity": 0.94,
+   "pad": 16
+  },
+  "shadow": 0,
+  "max_words": 3,
+  "y": 0.7,
+  "mode": "karaoke"
+ },
+ "video": {
+  "grade": "eq=contrast=1.02:saturation=0.92:gamma=1.03"
+ }
+}

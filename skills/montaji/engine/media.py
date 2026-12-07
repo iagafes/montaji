@@ -184,6 +184,14 @@ def remap(words: list[dict], segs: list[tuple[float, float]]) -> list[dict]:
     return out
 
 
+def cut_height(src_w: int, src_h: int, W: int, H: int) -> int:
+    """How tall the cut file is kept. Normally the output height; a vertical video made into a wide one keeps
+    enough height that its width still fills the wide frame (so a full-width crop stays sharp)."""
+    if src_w and src_h and src_h > src_w and W > H:
+        return int(min(src_h, -(-W * src_h // src_w))) // 2 * 2
+    return H
+
+
 def cut(src: str, segs: list[tuple[float, float]], dst: str, fps: float, max_h: int | None = None):
     """Render the kept spans into one file (high-quality intermediate)."""
     # read only the part of the source we need (a short from a long video), then select inside it

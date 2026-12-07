@@ -1,0 +1,94 @@
+{
+ "name": "screen",
+ "label": "شرح الشاشة",
+ "about": "عناوين صغيرة هادية ولوحة داكنة للكابشن، تترك مساحة لواجهة التطبيق (تسجيل شاشة وشرح تطبيقات)",
+ "fonts": {
+  "title": "IBMPlexSansArabic-Bold",
+  "body": "IBMPlexSansArabic-SemiBold",
+  "caption": "IBMPlexSansArabic-Bold"
+ },
+ "colors": {
+  "text": "#FFFFFF",
+  "accent": "#3B82F6",
+  "accent2": "#93C5FD",
+  "ink": "#111111",
+  "panel": "#111111"
+ },
+ "title": {
+  "size": 76,
+  "color": "#FFFFFF",
+  "box": {
+   "kind": "solid",
+   "color": "#111111",
+   "opacity": 0.88,
+   "pad": 24
+  },
+  "enter": "fade",
+  "fx": [],
+  "exit": "fade",
+  "pos": "top"
+ },
+ "tag": {
+  "size": 48,
+  "color": "#FFFFFF",
+  "box": {
+   "kind": "solid",
+   "color": "accent",
+   "opacity": 1,
+   "pad": 16
+  },
+  "enter": "fade",
+  "exit": "fade",
+  "pos": "upper"
+ },
+ "note": {
+  "size": 54,
+  "color": "#FFFFFF",
+  "box": {
+   "kind": "solid",
+   "color": "#111111",
+   "opacity": 0.88,
+   "pad": 24
+  },
+  "enter": "fade",
+  "exit": "fade",
+  "pos": "center"
+ },
+ "number": {
+  "size": 140,
+  "color": "accent",
+  "box": {
+   "kind": "solid",
+   "color": "#111111",
+   "opacity": 0.88,
+   "pad": 24
+  },
+  "enter": "fade",
+  "exit": "fade",
+  "pos": "center"
+ },
+ "shape": {
+  "color": "accent",
+  "width": 10,
+  "enter": "draw",
+  "exit": "fade"
+ },
+ "caption": {
+  "size": 62,
+  "color": "#FFFFFF",
+  "active": "accent2",
+  "box": {
+   "kind": "solid",
+   "color": "#111111",
+   "opacity": 0.88,
+   "pad": 14
+  },
+  "shadow": 0,
+  "max_words": 3,
+  "y": 0.62,
+  "mode": "karaoke"
+ },
+ "video": {
+  "grade": "eq=contrast=1.0:saturation=1.0"
+ }
+}

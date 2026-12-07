@@ -119,6 +119,8 @@ def _runs(words: list[str]):
 
 
 def wrap(text: str, font: str, px: int, max_w: int) -> list[str]:
+    if "\n" in text:  # a hard line break (the stretch move keeps its lines this way)
+        return [ln for part in text.split("\n") for ln in wrap(part, font, px, max_w)]
     path = font_path(font)
     sp = _space(path, px)
     lines, cur, cur_w = [], [], 0.0
@@ -140,7 +142,7 @@ def render(text: str, font: str, px: int, max_w: int | None = None,
            line_gap: float = 1.25, align: str = "center", pad: int = 0) -> TextSprite:
     """Rasterize (possibly multi-line) text. Returns alpha + word boxes."""
     path = font_path(font)
-    lines = wrap(text, font, px, max_w) if max_w else [text]
+    lines = wrap(text, font, px, max_w) if max_w else text.split("\n")
     face = _ft_face(path, px)
     asc = face.size.ascender / 64
     desc = -face.size.descender / 64

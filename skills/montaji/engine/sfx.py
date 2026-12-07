@@ -184,7 +184,9 @@ ENTER_SFX = {"slam": ("boom", 0.75, "peak"), "pop": ("pop", 0.55, "start"), "spr
 FX_SFX = {"beat": ("pop", 0.35), "shine": ("sparkle", 0.4), "shake": ("rumble", 0.45)}
 EXIT_SFX = {"sink": ("swish", 0.22), "lift": ("swish", 0.22), "shrink": ("swish", 0.18), "blur": ("swish", 0.15),
             "wipe": ("swish", 0.25)}
-CAM_SFX = {"zoom": ("whoosh", 0.3), "flash": ("zap", 0.4), "shake": ("rumble", 0.5), "push": None}
+CAM_SFX = {"zoom": ("whoosh", 0.3), "flash": ("zap", 0.4), "shake": ("rumble", 0.5), "push": None,
+           "snap": ("whoosh", 0.38), "whip": ("whoosh", 0.5), "tilt": ("swish", 0.22), "dolly": ("riser", 0.3),
+           "orbit": ("whoosh", 0.3), "crane": ("riser", 0.22)}  # handheld, kenburns, rack, parallax: quiet
 SHAPE_DING = {"check", "star"}
 TRANS_SFX = {"slide": ("whoosh", 0.3), "push-up": ("whoosh", 0.3), "zoom": ("whoosh", 0.28), "wipe": ("swish", 0.3)}
 

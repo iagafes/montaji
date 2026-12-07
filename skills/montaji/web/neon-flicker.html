@@ -1,0 +1,17 @@
+<!-- neon-flicker: السطر كامل يشتعل كنيون برجفة خفيفة وتوهج بلون الثيم. vars: y، color -->
+<!doctype html><html dir="rtl"><head></head><body>
+<style>
+#n{position:absolute;left:50%;transform:translate(-50%,-50%);width:max-content;max-width:calc(var(--W)*.86);text-align:center;font-family:var(--font-title);
+ font-size:calc(110px*var(--u));line-height:1.2;color:#fff}
+</style>
+<div id="n"></div>
+<script>
+const M=window.MONTAJI,n=document.getElementById('n');n.textContent=M.text||'';n.style.top=((M.vars.y??0.22)*100)+'%';
+const col=M.vars.color||getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()||'#ff2e88';
+const u=M.W/1080,glow=k=>`0 0 ${6*k*u}px #fff,0 0 ${14*k*u}px ${col},0 0 ${32*k*u}px ${col},0 0 ${64*k*u}px ${col}`;
+const flick=[0,.06,.1,.17,.22,.3,.34,.42];  // on/off steps of the first half second
+window.seek=t=>{const D=M.dur;let on=1;
+ if(t<.45){let k=0;for(const f of flick)if(t>=f)k++;on=k%2?1:.12}
+ const breathe=.88+.12*Math.sin(t*9)*(t>.45?1:0),fade=Math.max(0,Math.min(1,(D-t)/.3));
+ n.style.opacity=(t<.45?on:1)*fade;n.style.textShadow=glow(t<.45?on:breathe);};
+</script></body></html>

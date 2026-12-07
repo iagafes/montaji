@@ -1,0 +1,93 @@
+{
+ "name": "glass",
+ "label": "زجاجي",
+ "about": "لوحات زجاج مضببة فاتحة، أبيض وأزرق سماوي، هادي ونظيف (شروحات التقنية)",
+ "fonts": {
+  "title": "Almarai-ExtraBold",
+  "body": "Almarai-Bold",
+  "caption": "Almarai-ExtraBold"
+ },
+ "colors": {
+  "text": "#FFFFFF",
+  "accent": "#4FC3F7",
+  "accent2": "#B3E5FC",
+  "ink": "#0A1A2A",
+  "panel": "#FFFFFF"
+ },
+ "title": {
+  "size": 100,
+  "shadow": 0,
+  "box": {
+   "kind": "glass",
+   "color": "#FFFFFF",
+   "opacity": 0.8,
+   "pad": 34
+  },
+  "enter": "focus",
+  "fx": [
+   "float"
+  ],
+  "exit": "blur",
+  "pos": "top",
+  "color": "#0A1A2A"
+ },
+ "tag": {
+  "size": 52,
+  "color": "#0A1A2A",
+  "box": {
+   "kind": "glass",
+   "color": "#FFFFFF",
+   "opacity": 0.75,
+   "pad": 20
+  },
+  "enter": "rise",
+  "exit": "fade",
+  "pos": "upper"
+ },
+ "note": {
+  "size": 58,
+  "box": {
+   "kind": "glass",
+   "color": "#FFFFFF",
+   "opacity": 0.8,
+   "pad": 30
+  },
+  "enter": "focus",
+  "exit": "blur",
+  "pos": "center",
+  "color": "#0A1A2A"
+ },
+ "number": {
+  "size": 160,
+  "color": "#FFFFFF",
+  "shadow": 12,
+  "glow": 18,
+  "enter": "spring",
+  "exit": "fade",
+  "pos": "center"
+ },
+ "shape": {
+  "color": "accent",
+  "width": 12,
+  "enter": "draw",
+  "exit": "fade"
+ },
+ "caption": {
+  "size": 64,
+  "color": "#FFFFFF",
+  "active": "accent2",
+  "box": {
+   "kind": "glass",
+   "color": "#0A1A2A",
+   "opacity": 0.85,
+   "pad": 18
+  },
+  "shadow": 4,
+  "max_words": 3,
+  "y": 0.7,
+  "mode": "karaoke"
+ },
+ "video": {
+  "grade": "eq=contrast=1.04:saturation=1.0:brightness=0.02"
+ }
+}

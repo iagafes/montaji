@@ -136,7 +136,7 @@ def place(frame: np.ndarray, sp: Sprite, cx: float, cy: float):
 
 
 def text_sprite(ts, color, *, stroke=0, stroke_color="#000000", shadow=0.0,
-                glow=0.0, glow_color=None, box=None) -> Sprite:
+                glow=0.0, glow_color=None, box=None, shadow_strength=0.55) -> Sprite:
     """Build a styled sprite from a text.TextSprite alpha.
 
     box: None | dict(kind='solid'|'glass'|'outline', color, opacity, pad, radius)
@@ -176,7 +176,7 @@ def text_sprite(ts, color, *, stroke=0, stroke_color="#000000", shadow=0.0,
             out.over(Sprite.solid(sh * (1 - inside), "#000000"))
         out.over(tint, m, m)
     if shadow > 0:
-        out.over(Sprite.solid(soft(A, shadow) * 0.55, "#000000"), 0, 0)
+        out.over(Sprite.solid(np.clip(soft(A, shadow) * shadow_strength, 0, 1), "#000000"), 0, 0)
     if glow > 0:
         out.over(Sprite.solid(np.clip(soft(A, glow) * 1.6, 0, 1), glow_color or color))
     if stroke > 0:

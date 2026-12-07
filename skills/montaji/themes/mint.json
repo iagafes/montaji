@@ -1,0 +1,88 @@
+{
+ "name": "mint",
+ "label": "نعناعي",
+ "about": "أخضر داكن مع نعناعي فاتح وأبيض، مريح ومناسب للتطبيقات والإنتاجية",
+ "fonts": {
+  "title": "Tajawal-Black",
+  "body": "IBMPlexSansArabic-Bold",
+  "caption": "Tajawal-ExtraBold"
+ },
+ "colors": {
+  "text": "#FFFFFF",
+  "accent": "#3DDC97",
+  "accent2": "#B8F5DA",
+  "ink": "#0B2B22",
+  "panel": "#0B2B22"
+ },
+ "title": {
+  "size": 106,
+  "shadow": 8,
+  "box": {
+   "kind": "solid",
+   "color": "#0B2B22",
+   "opacity": 0.82,
+   "pad": 30
+  },
+  "enter": "rise",
+  "fx": [],
+  "exit": "fade",
+  "pos": "top"
+ },
+ "tag": {
+  "size": 52,
+  "color": "#0B2B22",
+  "box": {
+   "kind": "solid",
+   "color": "accent",
+   "opacity": 1,
+   "pad": 20
+  },
+  "enter": "pop",
+  "exit": "fade",
+  "pos": "upper"
+ },
+ "note": {
+  "size": 58,
+  "box": {
+   "kind": "glass",
+   "color": "#0B2B22",
+   "opacity": 0.5,
+   "pad": 30
+  },
+  "enter": "rise",
+  "exit": "sink",
+  "pos": "center"
+ },
+ "number": {
+  "size": 170,
+  "color": "accent",
+  "shadow": 10,
+  "enter": "spring",
+  "exit": "shrink",
+  "pos": "center"
+ },
+ "shape": {
+  "color": "accent",
+  "width": 12,
+  "enter": "draw",
+  "exit": "fade"
+ },
+ "caption": {
+  "size": 64,
+  "color": "#FFFFFF",
+  "active": "accent2",
+  "box": {
+   "kind": "solid",
+   "color": "#0B2B22",
+   "opacity": 0.8,
+   "pad": 16
+  },
+  "shadow": 0,
+  "max_words": 3,
+  "y": 0.7,
+  "mode": "karaoke"
+ },
+ "video": {
+  "grade": "eq=contrast=1.05:saturation=1.03"
+ }
+}

@@ -34,8 +34,8 @@ class Session:
         self.error = ""
         self._sug = (None, [])
 
-    def suggestions(self, w):
-        st = edit.stamp(self.work)
+    def suggestions(self, w, rev=None):
+        st = rev or edit.stamp(self.work)  # the stamp taken BEFORE w was loaded, so the cache key matches what w holds
         if self._sug[0] != st:
             found = fillers.find(w)
             if edit.stamp(self.work) == st:  # don't cache a result read during another change
@@ -50,30 +50,68 @@ class Session:
     def video(self) -> dict:
         rv, st = self.work / "review.mp4", self.work / "review.stamp"
         if rv.exists() and st.exists() and st.read_text() == edit.stamp(self.work):
-            return {"name": "review.mp4", "fresh": True}
+            return {"name": "review.mp4", "fresh": True, "vver": rv.stat().st_mtime_ns}
         px = self.work / "cut_proxy.mp4"
-        if not px.exists() or px.stat().st_mtime < (self.work / "cut.mov").stat().st_mtime:
+        if not self._proxy_fresh():
             self._proxy()
-        return {"name": "cut_proxy.mp4", "fresh": False}
+        return {"name": "cut_proxy.mp4", "fresh": False, "vver": px.stat().st_mtime_ns}
+
+    def _cut_id(self) -> str:
+        q = (self.work / "cut.mov").stat()  # who the proxy was built from, not just a newer date
+        return f"{q.st_dev}:{q.st_ino}:{q.st_size}:{q.st_mtime_ns}"
+
+    def _proxy_fresh(self) -> bool:
+        st = self.work / "cut_proxy.stamp"
+        return (self.work / "cut_proxy.mp4").exists() and st.exists() and st.read_text() == self._cut_id()
 
     def _proxy(self):
         from .render import fast_encoder
-        media.run(["ffmpeg", "-y", "-v", "error", "-i", str(self.work / "cut.mov"),
-                   "-vf", "scale=-2:'min(ih,960)'", *fast_encoder(), "-pix_fmt", "yuv420p",
-                   "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(self.work / "cut_proxy.mp4")])
+        from . import live
+        px, tmp, st = self.work / "cut_proxy.mp4", self.work / "cut_proxy.tmp.mp4", self.work / "cut_proxy.stamp"
+        with live._Lock(self.work, filename=".proxy.lock"):  # one ffmpeg at a time, across the review and live pages
+            for _ in range(3):
+                if self._proxy_fresh():
+                    return
+                before = self._cut_id()
+                media.run(["ffmpeg", "-y", "-v", "error", "-i", str(self.work / "cut.mov"),
+                           "-vf", "scale=-2:'min(ih,960)'", *fast_encoder(), "-pix_fmt", "yuv420p",
+                           "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(tmp)])
+                if self._cut_id() != before:  # the cut changed while ffmpeg was reading it: build again
+                    tmp.unlink(missing_ok=True)
+                    continue
+                tmp.replace(px)
+                st.write_text(before)
+                return
+            raise RuntimeError("الملفات تتغيّر الحين، جرّب بعد لحظة")
 
     def state(self) -> dict:
+        for _ in range(3):  # one consistent moment: retry if the project changed while it was read
+            rev = edit.stamp(self.work)
+            out = self._state(rev)
+            if edit.stamp(self.work) == rev:
+                return out
+        raise RuntimeError("الملفات تتغيّر الحين، جرّب بعد لحظة")
+
+    def _state(self, rev) -> dict:
         w = self.W()
         log = (self.work / "review_log.txt")
-        return {"rev": edit.stamp(self.work), "words": w.cut_words(), "cuts": w.cuts(), "sug": self.suggestions(w), "glossary": edit.load_glossary()["fix"],
+        return {"rev": rev, "words": w.cut_words(), "cuts": w.cuts(), "sug": self.suggestions(w, rev), "glossary": edit.load_glossary()["fix"],
                 "video": self.video(), "busy": self.busy, "error": self.error, "last_t": self.last_t,
-                "preview": self.preview_ready, "dur": w.proj["duration"],
+                "preview": self.preview_ready == rev, "dur": w.proj["duration"],
                 "log": log.read_text().splitlines()[-6:] if log.exists() else [],
                 "undo": (self.work / edit.HISTORY).exists() and any((self.work / edit.HISTORY).glob("*.json"))}
 
     # ---------- actions ----------
     def act(self, path: str, d: dict) -> dict:
-        with self.lock:
+        from . import live  # same folder lock as the CLI and the live page
+        try:
+            with self.lock, live._Lock(self.work, blocking=False):
+                return self._act(path, d)
+        except live.Busy:
+            raise ValueError("مونتاجي يشتغل الحين، جرّب بعد ثواني")
+
+    def _act(self, path: str, d: dict) -> dict:
+        if True:
             if path not in ("render", "undo", "glossary_remove") and d.get("rev") != edit.stamp(self.work):
                 raise Stale()
             w = self.W()
@@ -120,27 +158,33 @@ class Session:
             else:
                 raise ValueError("unknown action")
             self.preview_ready = False if path != "render" else self.preview_ready
-        return self.state()
+        try:
+            return self.state()
+        except RuntimeError:  # the change is saved; only the fresh picture could not be read this moment
+            return {"ok": True}
 
     def _render(self, mode):
         if self.busy:
             return
         self.busy = "full" if mode == "full" else "part"
         self.error = ""
+        self.preview_ready = False
 
         def job():
+            from . import live
             try:
-                from .render import render
-                if mode == "full":
-                    render(self.work)
-                    _say("review.mp4 updated")
-                else:
-                    t = self.last_t or 0.0
-                    render(self.work, start=max(0.0, t - 2.5), end=t + 4.0)
-                    self.preview_ready = True
-                    _say(f"preview of {t:.1f}s ready")
+                with live._Lock(self.work):  # held for the whole render, so no second render writes the same files
+                    from .render import render
+                    if mode == "full":
+                        render(self.work)
+                        _say("review.mp4 updated")
+                    else:
+                        t = self.last_t or 0.0
+                        render(self.work, start=max(0.0, t - 2.5), end=t + 4.0)
+                        self.preview_ready = edit.stamp(self.work)  # the preview belongs to this exact version of the project
+                        _say(f"preview of {t:.1f}s ready")
             except Exception as e:  # show it in the page instead of killing the server
-                self.error = str(e).splitlines()[-1][:300]
+                self.error = (str(e).splitlines() or ["تعذّر حجز قفل مجلد العمل، جرّب مرة ثانية"])[-1][:300]
                 _say(f"render failed: {self.error}")
             finally:
                 self.busy = ""
@@ -324,11 +368,12 @@ dialog label{display:block;margin-top:8px;font-size:15px}
 </form></dialog>
 <audio id="a" src="/media/audio16k.wav?k=__KEY__" preload="auto"></audio>
 <script>
-const K="__KEY__";let S=null,sel=null,drag=null,cutNow=null,skipPrev=false,stopAt=null;const pick={};
+const K="__KEY__";let S=null,fixT=null,cutT=null,sel=null,drag=null,cutNow=null,skipPrev=false,stopAt=null;const pick={};
 const sig=x=>x.kind+":"+x.k0+":"+x.k1+":"+x.a;
 const $=id=>document.getElementById(id),V=$("v"),A=$("a");
 const BUSY={restore:"يرجّع السكتة ويقص الفيديو من جديد...",remove:"يحذف الكلام ويقص الفيديو من جديد...",undo:"يتراجع..."};
-async function api(p,d){$("status").textContent=BUSY[p]||"لحظة...";const r=await fetch("/api/"+p+"?k="+K,{method:d?"POST":"GET",headers:{"Content-Type":"application/json","X-Montaji":K},body:d?JSON.stringify(Object.assign({rev:S&&S.rev},d)):undefined});const j=await r.json();if(r.status==409){S=j;sel=null;draw();$("status").textContent="⚠ "+j.error;return null}if(!r.ok){$("status").textContent="⚠ "+(j.error||"خطأ");return null}S=j;draw();return j}
+function applyState(next){if(S&&S.rev!==next.rev){sel=null;drag=null;if($("dfix").open)$("dfix").close("no");if($("dcut").open)$("dcut").close("no")}S=next;draw()}
+async function api(p,d){$("status").textContent=BUSY[p]||"لحظة...";const r=await fetch("/api/"+p+"?k="+K,{method:d?"POST":"GET",headers:{"Content-Type":"application/json","X-Montaji":K},body:d?JSON.stringify(Object.assign({rev:S&&S.rev},d)):undefined});const j=await r.json();if(r.ok&&j.ok&&!j.rev){$("status").textContent="تم التعديل، جارٍ تحديث الصفحة";const r2=await fetch("/api/state?k="+K);if(r2.ok){applyState(await r2.json())}return j}if(r.status==409){applyState(j);sel=null;$("status").textContent="⚠ "+j.error;return null}if(!r.ok){$("status").textContent="⚠ "+(j.error||"خطأ");return null}applyState(j);return j}
 function fmt(t){const m=Math.floor(t/60),s=(t%60).toFixed(1).padStart(4,"0");return m+":"+s}
 function draw(){
  const L=$("lines");L.innerHTML="";let line=null,last=null,ci=0;const cuts=S.cuts.slice().sort((a,b)=>a.at-b.at);
@@ -339,7 +384,7 @@ function draw(){
   const s=document.createElement("span");s.className="w";s.textContent=w.w;s.dataset.i=i;ws.appendChild(s);ws.appendChild(document.createTextNode(" "));line.n++;last=w});
  while(ci<cuts.length&&line){line.el.lastChild.appendChild(cutEl(cuts[ci]));ci++}
  const g=Object.entries(S.glossary);$("gl").innerHTML=g.length?"قاموس القناة: "+g.map(([a,b])=>'<span>'+esc(a)+' ← <b>'+esc(b)+'</b><i data-w="'+esc(a)+'" title="شيلها">✕</i></span>').join(""):"";
- const vname=S.video.name;if(!V.dataset.src||V.dataset.src!==vname+S.dur){const t=V.currentTime||0;V.src="/media/"+vname+"?k="+K+"&v="+Date.now();V.dataset.src=vname+S.dur;V.currentTime=t}
+ const vname=S.video.name;if(!S.preview&&V.dataset.prev)backToMain();const sk=vname+"|"+S.video.vver+"|"+S.dur;if(!V.dataset.src||V.dataset.src!==sk){const t=V.currentTime||0;V.src="/media/"+vname+"?k="+K+"&v="+Date.now();V.dataset.src=sk;V.currentTime=t}
  $("vlabel").textContent=S.video.fresh?"الفيديو مع الرسومات":"الفيديو بدون رسومات (فيه تعديلات ما انرندرت للحين)";
  $("undo").disabled=!S.undo;$("part").disabled=!!S.busy||S.last_t==null;$("full").disabled=!!S.busy;
  $("status").textContent=S.busy?(S.busy=="full"?"يرندر الفيديو كامل...":"يرندر المقطع..."):(S.error?"⚠ "+S.error:(S.log.length?"آخر تعديل: "+S.log[S.log.length-1]:""));
@@ -363,13 +408,13 @@ function backToMain(){if(V.dataset.prev){delete V.dataset.prev;V.src="/media/"+S
 $("back").onclick=()=>{skipPrev=true;backToMain();draw()};
 $("bx").onclick=()=>{sel=null;paintSel()};$("bplay").onclick=()=>play(sel[0]);
 document.querySelectorAll('input[name=sc]').forEach(r=>r.onchange=()=>{$("fsave").disabled=r.value=="here"&&r.checked;if($("fsave").disabled)$("fsave").checked=false});
-$("bfix").onclick=()=>{document.querySelector('input[name=sc][value=all]').checked=true;$("fsave").disabled=false;$("fsave").checked=true;const t=$("bq").textContent;$("fwrong").textContent=t;$("ftext").value=t;$("dfix").showModal();$("ftext").select()};
-$("dfix").addEventListener("close",async()=>{if($("dfix").returnValue!=="ok")return;const sc=document.querySelector('input[name=sc]:checked').value;
- const a=S.words[sel[0]],b=S.words[sel[1]];await api("fix",{k0:a.k,k1:b.k,wrong:$("fwrong").textContent,text:$("ftext").value,scope:sc,save:$("fsave").checked&&sc=="all"});sel=null;paintSel()});
-$("bdel").onclick=async()=>{const t=$("bq").textContent;if(!confirm("تحذف «"+t+"» من الفيديو؟ (تقدر تتراجع)"))return;const a=S.words[sel[0]],b=S.words[sel[1]];sel=null;await api("remove",{k0:a.k,k1:b.k})};
-function openCut(c){cutNow=c;$("cinfo").textContent="انقصّت هنا "+c.len.toFixed(2)+" ثانية عند "+fmt(c.at)+". اسمعها مع ثانية قبلها وبعدها.";$("dcut").showModal()}
+$("bfix").onclick=()=>{document.querySelector('input[name=sc][value=all]').checked=true;$("fsave").disabled=false;$("fsave").checked=true;const t=$("bq").textContent;$("fwrong").textContent=t;$("ftext").value=t;fixT={rev:S.rev,k0:S.words[sel[0]].k,k1:S.words[sel[1]].k};($("dfix").returnValue="no",$("dfix").showModal());$("ftext").select()};
+$("dfix").addEventListener("close",async()=>{const T=fixT;fixT=null;if($("dfix").returnValue!=="ok"||!T||T.rev!==S.rev)return;const sc=document.querySelector('input[name=sc]:checked').value;
+ await api("fix",{rev:T.rev,k0:T.k0,k1:T.k1,wrong:$("fwrong").textContent,text:$("ftext").value,scope:sc,save:$("fsave").checked&&sc=="all"});sel=null;paintSel()});
+$("bdel").onclick=async()=>{const t=$("bq").textContent;if(!confirm("تحذف «"+t+"» من الفيديو؟ (تقدر تتراجع)"))return;const a=S.words[sel[0]],b=S.words[sel[1]];if(await api("remove",{k0:a.k,k1:b.k})){sel=null;paintSel()}};
+function openCut(c){cutNow=c;cutT={rev:S.rev,j:c.j};$("cinfo").textContent="انقصّت هنا "+c.len.toFixed(2)+" ثانية عند "+fmt(c.at)+". اسمعها مع ثانية قبلها وبعدها.";($("dcut").returnValue="no",$("dcut").showModal())}
 $("clisten").onclick=()=>{const c=cutNow;V.pause();A.currentTime=Math.max(0,c.a-1.2);A.play();const stop=c.b+1.2;A.ontimeupdate=()=>{if(A.currentTime>=stop){A.pause();A.ontimeupdate=null}}};
-$("dcut").addEventListener("close",async()=>{A.pause();if($("dcut").returnValue==="restore")await api("restore",{j:cutNow.j})});
+$("dcut").addEventListener("close",async()=>{A.pause();const T=cutT;cutT=null;if($("dcut").returnValue==="restore"&&T&&T.rev===S.rev)await api("restore",{rev:T.rev,j:T.j})});
 $("sl").addEventListener("change",e=>{if(e.target.dataset.sig)pick[e.target.dataset.sig]=e.target.checked;sugCount()});
 V.addEventListener("timeupdate",()=>{if(stopAt!=null&&V.currentTime>=stopAt){V.pause();stopAt=null}});
 V.addEventListener("seeking",()=>{if(stopAt!=null&&V.currentTime<stopAt-30)stopAt=null});
@@ -377,13 +422,13 @@ $("sl").addEventListener("click",e=>{const b=e.target.closest("button[data-play]
  if(b){const x=S.sug.find(s=>s.id==b.dataset.play);backToMain();V.currentTime=Math.max(0,x.at-1.2);stopAt=x.at+x.len+1.2;V.play()}
  if(c){backToMain();V.currentTime=Math.max(0,+c.dataset.at-0.3)}});
 $("sapply").onclick=()=>{const ids=[...document.querySelectorAll('#sl input:checked')].map(i=>+i.dataset.id);if(ids.length)api("fillers",{ids})};
-$("undo").onclick=()=>api("undo",{});$("part").onclick=()=>{delete V.dataset.prev;skipPrev=false;api("render",{mode:"part"})};$("full").onclick=()=>api("render",{mode:"full"});
+$("undo").onclick=()=>api("undo",{});$("part").onclick=()=>{skipPrev=false;api("render",{mode:"part"})};$("full").onclick=()=>api("render",{mode:"full"});
 $("gl").addEventListener("click",e=>{const i=e.target.closest("i[data-w]");if(i&&confirm("تشيل «"+i.dataset.w+"» من القاموس؟"))api("glossary_remove",{wrong:i.dataset.w})});
 function tick(){if(S&&!V.dataset.prev){const t=V.currentTime;document.querySelectorAll(".w.now").forEach(e=>e.classList.remove("now"));
  let lo=0,hi=S.words.length-1,f=-1;while(lo<=hi){const m=(lo+hi)>>1;if(S.words[m].s<=t){f=m;lo=m+1}else hi=m-1}
  if(f>=0&&t<=S.words[f].e+0.25){const e=document.querySelector('.w[data-i="'+f+'"]');if(e)e.classList.add("now")}}requestAnimationFrame(tick)}
 setInterval(()=>{if(S&&S.busy)api("state")},1500);
-addEventListener("keydown",e=>{if(e.target.tagName==="INPUT")return;if(e.key===" "){e.preventDefault();V.paused?V.play():V.pause()}if(e.key==="Escape"){sel=null;paintSel()}if((e.metaKey||e.ctrlKey)&&e.key==="z"){e.preventDefault();api("undo",{})}});
+addEventListener("keydown",e=>{if(e.target.tagName==="INPUT"||e.target.tagName==="TEXTAREA"||e.target.closest("dialog[open]"))return;if(e.key===" "&&!e.target.closest("button,dialog,summary,video,a")){e.preventDefault();V.paused?V.play():V.pause()}if(e.key==="Escape"){sel=null;paintSel()}if((e.metaKey||e.ctrlKey)&&e.key==="z"){e.preventDefault();api("undo",{})}});
 const BUSY2={fillers:"يقص المحدد ويقص الفيديو من جديد..."};Object.assign(BUSY,BUSY2);
 api("state").then(()=>{sugCount();tick()});
 </script></body></html>

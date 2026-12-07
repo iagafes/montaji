@@ -1,0 +1,183 @@
+<!-- _text: يرسم عناوين مونتاجي (title، tag، note، number) بالمتصفح بنفس أسماء الحركات والستايل. يستخدمه المحرّك نفسه، مو للخطة مباشرة -->
+<!doctype html><html dir="rtl"><head></head><body>
+<style>
+#wrap{position:absolute;left:50%;top:50%;width:max-content;transform-origin:50% 50%;will-change:transform,filter,opacity}
+#box{position:relative;display:inline-block;box-sizing:border-box;text-align:center}
+#inner{position:relative}
+#pill{position:absolute;left:0;top:0;visibility:hidden}
+#txt{position:relative}
+#txt,#shine,#ptxt{white-space:normal;word-break:keep-all;overflow-wrap:normal}
+#txt .w,#shine .w,#ptxt .w{display:inline-block;white-space:pre}
+#txt .run,#shine .run,#ptxt .run{direction:ltr;unicode-bidi:isolate;white-space:normal}
+#ptxt{position:absolute;inset:0;-webkit-text-stroke:0!important;text-shadow:none!important;pointer-events:none;visibility:hidden}
+#shine{position:absolute;inset:0;color:transparent;-webkit-text-stroke:0!important;text-shadow:none!important;pointer-events:none;
+ background-repeat:no-repeat;-webkit-background-clip:text;background-clip:text}
+</style>
+<div id="wrap"><div id="box"><div id="inner"><div id="pill"></div><div id="txt"></div><div id="ptxt"></div><div id="shine"></div></div></div></div>
+<script>
+const M = window.MONTAJI, V = M.vars, st = V.st || {}, u = +V.u || 1;
+const css = document.documentElement.style;
+const wrap = document.getElementById('wrap'), box = document.getElementById('box'), txt = document.getElementById('txt'), shine = document.getElementById('shine');
+
+// ---------- style (same keys as the theme files) ----------
+const px = (st.size || 90) * u;
+const color = V.color || '#fff';
+const ptxt = document.getElementById('ptxt');
+txt.style.fontFamily = shine.style.fontFamily = ptxt.style.fontFamily = `'${V.font}'`;
+txt.style.fontSize = shine.style.fontSize = ptxt.style.fontSize = px + 'px';
+const lineH = V.line_h || px * 1.25;  // the same line step as the classic drawing
+txt.style.lineHeight = shine.style.lineHeight = ptxt.style.lineHeight = lineH + 'px';
+txt.style.color = color;
+const maxw = (V.maxw || 0.84) * M.W;
+txt.style.maxWidth = maxw + 'px';  // the shine copy lies exactly over the text (inset 0 of #inner)
+const shadowA = st.shadow_strength ?? 0.55;
+let shadows = [];
+if (st.shadow) shadows.push(`0 ${st.shadow * 0.45 * u}px ${st.shadow * 2.2 * u}px rgba(0,0,0,${shadowA})`);
+if (st.glow) { const g = V.glow_color || color; shadows.push(`0 0 ${st.glow * 1.1 * u}px ${g}`, `0 0 ${st.glow * 2.6 * u}px ${g}`); }
+if (shadows.length) txt.style.textShadow = shadows.join(',');
+if (st.stroke) { txt.style.webkitTextStroke = `${st.stroke * 2 * u}px ${V.stroke_color || '#000'}`; txt.style.paintOrder = 'stroke fill'; }
+
+const b = V.box;
+if (b) {
+  // same box as the classic drawing: text height (ascent + descent + room for marks) plus the theme's pad
+  const pad = b.pad || 0, extra = V.vextra ?? (px * 0.6 + 4);
+  box.style.padding = `${pad + extra / 2}px ${pad + 2}px`;
+  const op = b.opacity ?? 0.85, c = b.color || '#000';
+  const rgba = (hex, a) => { const h = hex.replace('#', ''); const n = parseInt(h.length === 3 ? h.split('').map(x => x + x).join('') : h, 16);
+    return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`; };
+  if (b.kind === 'glass') {
+    box.setAttribute('data-glass', '');
+    box.style.background = `linear-gradient(160deg, ${rgba('#ffffff', 0.16)}, ${rgba('#ffffff', 0.02)}), ${rgba(c, op)}`;
+    box.style.boxShadow = `inset 0 0 0 ${1.6 * u}px rgba(255,255,255,.5), inset 0 ${2 * u}px ${6 * u}px rgba(255,255,255,.25), 0 ${16 * u}px ${44 * u}px rgba(0,0,0,.28)`;
+  } else if (b.kind === 'outline') {
+    box.style.boxShadow = `inset 0 0 0 ${(b.width || 4) * u}px ${rgba(c, op)}`;
+  } else {
+    box.style.background = rgba(c, op);
+    if (b.shadow !== false) box.style.boxShadow = `0 ${12 * u}px ${36 * u}px rgba(0,0,0,.30)`;
+  }
+}
+
+// ---------- words (mark = coloured words) ----------
+// the same matching as the classic drawing (layers.norm)
+const norm = s => String(s).replace(/[ً-ْـ]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي')
+  .replace(/[^\p{L}\p{N}_]/gu, '').toLowerCase();
+const marks = new Set((V.mark || []).map(norm));
+const RTL = /[֐-ࣿיִ-﷿ﹰ-ﻼ]/;
+// every word moves on its own; Latin words and numbers next to each other sit in one left-to-right run
+// (isolated), so "iPhone 17 Pro" keeps its order inside an Arabic line and can still wrap at its spaces
+function fill(el, text, colourMarks) {
+  el.textContent = '';
+  const toks = String(text).replace(/\n/g, ' \n ').split(/[ \t\r\f\v]+/).filter(Boolean);  // "\n" = a hard line break
+  const allLtr = !toks.some(w => RTL.test(w));
+  el.dir = allLtr ? 'ltr' : 'rtl';
+  const out = [];
+  let run = null, brk = false;
+  toks.forEach((w, i) => {
+    if (w === '\n') { el.appendChild(document.createElement('br')); run = null; brk = true; return; }
+    if (brk) { i = 0; brk = false; }
+    const ltr = !allLtr && !RTL.test(w);
+    if (!ltr) run = null;
+    const parent = ltr ? (run || (run = (() => { if (i) el.appendChild(document.createTextNode(' '));
+      const r = document.createElement('span'); r.className = 'run'; el.appendChild(r); return r; })())) : el;
+    if (parent === el && i) el.appendChild(document.createTextNode(' '));
+    else if (parent !== el && parent.childNodes.length) parent.appendChild(document.createTextNode(' '));
+    const s = document.createElement('span'); s.className = 'w'; s.textContent = w;
+    if (colourMarks && marks.has(norm(w))) s.style.color = V.mark_color || '#fff';
+    parent.appendChild(s); out.push(s);
+  });
+  return out;
+}
+let words = fill(txt, V.label0 ?? M.text, true);
+let shineWords = fill(shine, V.label0 ?? M.text, false);
+// the letters on the pill: a dark copy shown only where the pill is (so a sliding pill never leaves dark letters on the video)
+const pWords = V.cap && V.cap.mode === 'pill' ? fill(ptxt, M.text, false) : [];
+// a wrapped block takes the whole allowed width: shrink it to its longest line (the classic box hugs the text)
+function tighten() {
+  txt.style.width = '';
+  let x0 = 1e9, x1 = -1e9;
+  for (const w of words) { x0 = Math.min(x0, w.offsetLeft); x1 = Math.max(x1, w.offsetLeft + w.offsetWidth); }  // layout sizes: no move or scale in them
+  if (x1 > x0) txt.style.width = Math.ceil(x1 - x0) + 4 + 'px';  // a little spare: a rounded-down width would wrap the last word
+}
+tighten();
+wrap.style.transform = 'translate(-50%,-50%)';
+if (b) box.style.borderRadius = (b.radius != null ? b.radius : Math.min(box.offsetHeight, 90) * 0.35) + 'px';
+// measured again once the font has arrived (before that the sizes are the fallback font's)
+document.fonts.ready.then(() => { tighten(); if (b && b.radius == null) box.style.borderRadius = Math.min(box.offsetHeight, 90) * 0.35 + 'px'; });
+
+</script>
+<script src="_moves.js"></script>
+<script>
+// ---------- counter (kind number): the text of every frame comes from montaji itself ----------
+const LT = V.ltimes || [];
+function label(t) {
+  if (!V.labels || !LT.length) return null;
+  let k = 0, best = 1e9;
+  for (let i = 0; i < LT.length; i++) { const d = Math.abs(LT[i] - t); if (d < best) { best = d; k = i; } }
+  return V.labels[k];
+}
+
+// ---------- caption (karaoke / pill): the spoken word lights up, the pill slides from word to word ----------
+const CAP = V.cap, pill = document.getElementById('pill');
+const hex = h => { h = String(h).replace('#', ''); if (h.length === 3) h = h.split('').map(x => x + x).join(''); const n = parseInt(h.slice(0, 6), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+const mix = (a, b, k) => { const A = hex(a), B = hex(b); return `rgb(${A.map((x, i) => Math.round(x + (B[i] - x) * k)).join(',')})`; };
+function wordRect(w) { return { x: w.offsetLeft, y: w.offsetTop, w: w.offsetWidth, h: w.offsetHeight }; }
+function caption(t) {
+  if (!CAP || CAP.mode === 'plain') return;
+  const S = CAP.starts;
+  let j = -1;
+  for (let i = 0; i < S.length; i++) if (S[i] <= t + 1e-6) j = i;
+  const k = j < 0 ? 0 : outCubic(clamp((t - S[j]) / 0.12));  // how far the change has gone
+  words.forEach((w, i) => {
+    let c = color;
+    if (CAP.mode === 'pill') c = color;
+    else if (i === j) c = mix(color, CAP.active, k);
+    else if (i === j - 1) c = mix(CAP.active, color, k);
+    w.style.color = c;
+  });
+  if (CAP.mode !== 'pill' || j < 0 || !words[j]) { pill.style.visibility = ptxt.style.visibility = 'hidden'; return; }
+  const ph = lineH * 1.12, r1 = wordRect(words[j]), r0 = j > 0 && words[j - 1] ? wordRect(words[j - 1]) : r1;
+  const lerp = (a, b) => a + (b - a) * k;
+  const x = lerp(r0.x, r1.x) - 8, wd = lerp(r0.w, r1.w) + 16, y = lerp(r0.y + r0.h / 2, r1.y + r1.h / 2) - ph / 2;
+  Object.assign(pill.style, { visibility: 'visible', left: x + 'px', top: y + 'px', width: wd + 'px', height: ph + 'px',
+    borderRadius: ph / 3 + 'px', background: CAP.active, opacity: j > 0 ? 1 : k });
+  const iw = txt.offsetWidth, ih = txt.offsetHeight;
+  ptxt.style.color = CAP.on_pill;
+  ptxt.style.visibility = 'visible';
+  ptxt.style.opacity = j > 0 ? 1 : k;
+  ptxt.style.clipPath = `inset(${y}px ${iw - x - wd}px ${ih - y - ph}px ${x}px round ${ph / 3}px)`;
+}
+
+let lastLabel = null;
+window.seek = t => {
+  const lb = label(t);
+  if (lb !== null && lb !== lastLabel) { words = fill(txt, lb, true); shineWords = fill(shine, lb, false); lastLabel = lb; tighten();
+    if (b && b.radius == null) box.style.borderRadius = Math.min(box.offsetHeight, 90) * 0.35 + 'px'; }
+  caption(t);
+  const s = state(t);
+  const rot = -((V.rot || 0) + s.rot);  // montaji turns counter-clockwise for positive degrees
+  wrap.style.opacity = s.alpha;
+  wrap.style.transform = `translate(-50%,-50%) translate(${s.dx * u}px,${s.dy * u}px) rotate(${rot}deg) scale(${s.scale})`;
+  const f = [];
+  if (s.blur > 0.05) f.push(`blur(${s.blur * u * 0.6}px)`);
+  if (s.bright > 1.01) f.push(`brightness(${s.bright})`);
+  wrap.style.filter = f.join(' ');
+  if (s.blurx > 0.2) txt.style.textShadow = (shadows.length ? shadows.join(',') + ',' : '') + `${s.blurx * u}px 0 ${s.blurx * u}px ${color}55, ${-s.blurx * u}px 0 ${s.blurx * u}px ${color}33`;
+  else txt.style.textShadow = shadows.join(',');
+  // wipe: shows from the right edge, the way Arabic reads, with a soft edge
+  if (s.reveal < 1) { const e = (1 - s.reveal) * 100; const m = `linear-gradient(to right, transparent ${e - 3}%, #000 ${e + 3}%)`; wrap.style.webkitMaskImage = wrap.style.maskImage = m; }
+  else wrap.style.webkitMaskImage = wrap.style.maskImage = 'none';
+  // words: one after another, each rising out of a blur (the box arrives first)
+  const n = words.length;
+  words.forEach((w, i) => { const k = s.words >= 1 ? 1 : outCubic(clamp(s.words * n - i));
+    w.style.opacity = k; w.style.transform = k < 1 ? `translateY(${(1 - k) * 26 * u}px)` : ''; w.style.filter = k < 1 ? `blur(${(1 - k) * 8 * u}px)` : ''; });
+  shineWords.forEach((w, i) => { w.style.opacity = words[i] ? words[i].style.opacity : 1; });
+  pWords.forEach((w, i) => { w.style.opacity = words[i] ? words[i].style.opacity : 1; w.style.transform = words[i] ? words[i].style.transform : ''; });
+  if (b) box.style.opacity = s.words < 1 ? Math.min(1, s.words * 4) : 1;
+  // shine: a real light band through the letters
+  if (s.shine >= 0) { const c = -30 + s.shine * 160;
+    shine.style.backgroundImage = `linear-gradient(105deg, transparent ${c - 16}%, rgba(255,255,255,.95) ${c}%, transparent ${c + 16}%)`; }
+  else shine.style.backgroundImage = 'none';
+};
+window.seek(0);
+</script></body></html>

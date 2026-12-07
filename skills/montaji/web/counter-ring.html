@@ -1,0 +1,21 @@
+<!-- counter-ring: رقم يعدّ مع حلقة تتعبى بلون الثيم. vars: from، to، suffix، y، label -->
+<!doctype html><html dir="rtl"><head></head><body>
+<style>
+#r{position:absolute;left:50%;transform:translate(-50%,-50%);width:calc(420px*var(--u));height:calc(420px*var(--u))}
+svg{position:absolute;inset:0;transform:rotate(-90deg)}
+#v{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:var(--font-title);color:#fff;
+ font-size:calc(120px*var(--u));text-shadow:0 calc(4px*var(--u)) calc(16px*var(--u)) rgba(0,0,0,.5)}
+#l{font-family:var(--font-body);font-size:calc(40px*var(--u));opacity:.9}
+</style>
+<div id="r"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="44" fill="rgba(0,0,0,.35)" stroke="rgba(255,255,255,.18)" stroke-width="6"/>
+<circle id="p" cx="50" cy="50" r="44" fill="none" stroke="var(--accent)" stroke-width="6" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100"/></svg>
+<div id="v"><span id="n"></span><span id="l"></span></div></div>
+<script>
+const M=window.MONTAJI,V=M.vars,r=document.getElementById('r');r.style.top=((V.y??0.30)*100)+'%';
+document.getElementById('l').textContent=V.label||M.text||'';
+const f=+(V.from??0),to=+(V.to??100),cl=x=>Math.max(0,Math.min(1,x)),out=p=>1-Math.pow(1-p,3);
+window.seek=t=>{const D=M.dur,p=out(cl((t-.2)/Math.min(1.6,D*.6))),o=cl(t/.25)*cl((D-t)/.3);
+ r.style.opacity=o;r.style.transform=`translate(-50%,-50%) scale(${.85+.15*out(cl(t/.4))})`;
+ document.getElementById('p').setAttribute('stroke-dasharray',`${p*100} 100`);
+ document.getElementById('n').textContent=Math.round(f+(to-f)*p).toLocaleString('en-US')+(V.suffix||'');};
+</script></body></html>

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import time
@@ -15,28 +16,72 @@ from . import layers as L, media, screen
 ROOT = Path(__file__).resolve().parent.parent
 
 
+_FAST = None
+
+
 def fast_encoder() -> list[str]:
-    """Hardware encoder for quick review copies when the machine has one."""
+    """Hardware encoder for quick review copies when the machine has one and it really opens here
+    (a sandbox, e.g. an assistant's, can list it but refuse it: then the normal encoder)."""
+    global _FAST
+    if _FAST is not None:
+        return _FAST
     try:
         enc = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True).stdout
     except OSError:
         enc = ""
+    _FAST = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "19"]
     for name, args in (("h264_videotoolbox", ["-b:v", "14M"]), ("h264_nvenc", ["-cq", "21", "-preset", "p4"]),
                        ("h264_qsv", ["-global_quality", "21"]), ("h264_amf", ["-quality", "speed", "-rc", "cqp", "-qp_i", "21", "-qp_p", "23"])):
-        if f" {name} " in enc:
-            return ["-c:v", name, *args]
-    return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "19"]
+        if f" {name} " not in enc:
+            continue
+        try:
+            ok = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=256x256:r=30:d=0.1",
+                                 "-c:v", name, *args, "-pix_fmt", "yuv420p", "-f", "null", "-"],
+                                capture_output=True, timeout=20).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            ok = False
+        if ok:
+            _FAST = ["-c:v", name, *args]
+            break
+    return _FAST
+
+
+def _cut_width(proj, W, H) -> float:
+    """How wide the cut file really is (older projects kept only the output height)."""
+    sw, sh = proj.get("source_size", [W, H])
+    cut = Path(proj.get("_dir", ".")) / proj.get("cut", "cut.mov")
+    if proj.get("_dir") and cut.exists():
+        try:
+            return float(media.probe(str(cut))["w"])
+        except Exception:
+            pass
+    return sw * min(1.0, H / max(sh, 1))
 
 
 def fit_mode(plan, proj, W, H) -> str:
     """"cover" fills the frame (crop); "blur" fits the whole video over a blurred copy.
-    Auto: blur when the source shape is very different from the output (vertical -> YouTube)."""
+    Auto: a vertical video in a wide frame becomes a full-width crop on the face when the video is sharp enough
+    for it (e.g. 4K from a phone); otherwise (and for other big shape changes) the whole video over a blurred copy."""
     fit = plan.get("fit", "auto")
     if fit != "auto":
         return fit
     sw, sh = proj.get("source_size", [W, H])
     a_src, a_out = sw / sh, W / H
-    return "blur" if max(a_src, a_out) / min(a_src, a_out) > 1.6 else "cover"
+    if max(a_src, a_out) / min(a_src, a_out) <= 1.6:
+        return "cover"
+    if sh > sw and W > H and _cut_width(proj, W, H) >= 0.8 * W:
+        return "cover"
+    return "blur"
+
+
+def focus_y(plan, proj, W, H) -> float:
+    """Where the crop sits up/down. A vertical video cropped to a wide frame keeps the face (the top part)."""
+    if "focus_y" in plan:
+        return float(plan["focus_y"])
+    sw, sh = proj.get("source_size", [W, H])
+    if sh > sw and W > H and fit_mode(plan, proj, W, H) == "cover":
+        return 0.18
+    return 0.5
 
 
 def load_theme(name: str) -> dict:
@@ -52,26 +97,181 @@ def load_theme(name: str) -> dict:
     return json.loads(p.read_text(encoding="utf-8"))
 
 
+def _web_fits(lay) -> bool:
+    """The guard placed this title by the classic drawing: the browser's must stay inside it on every frame.
+    Each frame's visible edges (faint shadow left out), measured from the title's anchor, are compared with
+    the classic drawing at the same moment (same move, same scale and turn, same counter text)."""
+    import math
+    import numpy as np
+    frames, info, ox, oy, fps, t_off, m0 = lay.web
+    cx0, cy0, cx1, cy1 = info["crop"]
+    bx, by = ox - (cx1 - cx0) / 2, oy - (cy1 - cy0) / 2  # crop pixel -> offset from the anchor
+    keep = (lay.ts, lay.sp, lay.off, lay.mark_sp)
+    sizes = {}
+
+    def classic_box(label):  # the classic sprite's visible box around its centre
+        if label not in sizes:
+            if label is not None:
+                lay._build(label)
+            vis = lay.sp.a > 60 / 255
+            if lay.sp.glass is not None:  # the blurred video behind a glass box counts too
+                vis = vis | (np.asarray(lay.sp.glass) > 60 / 255)
+            ys, xs = np.nonzero(vis)
+            sizes[label] = None if len(xs) == 0 else (xs.min() - lay.sp.w / 2, ys.min() - lay.sp.h / 2,
+                                                       xs.max() + 1 - lay.sp.w / 2, ys.max() + 1 - lay.sp.h / 2)
+        return sizes[label]
+    try:
+        for k in range(len(frames)):
+            a = np.asarray(frames[k])[..., 3] > 60
+            if info.get("glass") is not None:
+                a = a | (np.asarray(info["glass"][k]) > 60)
+            ys, xs = np.nonzero(a)
+            if len(xs) == 0:
+                continue
+            t = t_off + (m0 + k) / fps
+            s = lay.state(t)
+            if s is None or s.alpha <= 0.02:
+                continue
+            c = classic_box(lay.label_at(t - lay.t0) if hasattr(lay, "label_at") else None)
+            if c is None:
+                continue
+            ang = math.radians(lay.rot + s.rot)
+            co, si = math.cos(ang), math.sin(ang)
+            pts = [((x * co + y * si) * s.scale, (-x * si + y * co) * s.scale) for x in (c[0], c[2]) for y in (c[1], c[3])]
+            qx0, qx1 = min(p[0] for p in pts) + s.dx, max(p[0] for p in pts) + s.dx
+            qy0, qy1 = min(p[1] for p in pts) + s.dy, max(p[1] for p in pts) + s.dy
+            tol = 0.04 * max(qx1 - qx0, qy1 - qy0) + 8
+            wx0, wx1, wy0, wy1 = xs.min() + bx, xs.max() + 1 + bx, ys.min() + by, ys.max() + 1 + by
+            if wx0 < qx0 - tol or wx1 > qx1 + tol or wy0 < qy0 - tol or wy1 > qy1 + tol:
+                return False
+        return True
+    finally:
+        lay.ts, lay.sp, lay.off, lay.mark_sp = keep
+
+
+def web_text(layers, plan, fps, t_off=0.0, t_end=None):
+    """Titles, tags, notes and numbers drawn by the browser (same style and move names, finer motion:
+    real light on shine, motion blur, word by word, real glass). Python draws them if there is no browser."""
+    from . import profile, web
+    mode = plan.get("renderer") or profile.load().get("renderer", "auto")
+    if mode == "classic":
+        return
+    if not web.find_chrome():
+        if mode == "web":
+            print("web: no Chrome / Edge / Chromium here: titles drawn the classic way", file=sys.stderr)
+        return
+    from concurrent.futures import ThreadPoolExecutor
+    # a counter a shape follows stays classic with its shape: both use the counter's size on every frame
+    linked = {id(l.target) for l in layers if isinstance(l, L.ShapeLayer) and isinstance(l.target, L.NumberLayer)}
+    texts = [l for l in layers if isinstance(l, (L.TextLayer, L.ShapeLayer)) and id(l) not in linked
+             and l.t1 >= t_off and (t_end is None or l.t0 <= t_end)]
+    t_start, n = time.time(), 0
+
+    def one(lay):
+        why = None
+        try:
+            lay.use_web(fps, t_off=t_off)
+            if not isinstance(lay, L.TextLayer) or _web_fits(lay):  # a shape is the same size by construction
+                return True
+            why = "bigger than the space the guard kept for it"
+        except Exception as e:  # one bad title never stops the video: it is drawn the classic way
+            why = str(e).splitlines()[-1][:120] if str(e) else type(e).__name__
+        lay.web = None
+        print(f"web: «{getattr(lay, 'text', None) or getattr(lay, 'name', '')}» drawn the classic way ({why})", file=sys.stderr)
+        return False
+
+    caps = [l for l in layers if isinstance(l, L.Captions)]
+    workers = max(1, min(4, (os.cpu_count() or 2)))
+    try:  # the browser waits for each picture, so a few side by side are much faster
+        if texts:
+            with ThreadPoolExecutor(max_workers=min(workers, len(texts))) as ex:
+                n = sum(ex.map(one, texts))
+        for cap in caps:
+            n_cap = cap.use_web(fps, t_off=t_off, t_end=t_end, workers=workers)
+            if n_cap:
+                print(f"web: {n_cap} caption pieces drawn by the browser", file=sys.stderr)
+    finally:
+        web.close_all()
+    if n:
+        print(f"web: {n} titles and shapes drawn by the browser (all browser drawing took {time.time() - t_start:.0f}s)", file=sys.stderr)
+
+
+def _over_person(frame, person, mask):
+    """Lay the person (from before the behind-elements were drawn) back over the frame."""
+    ys, xs = np.nonzero(mask > 0.02)
+    if len(xs) == 0:
+        return frame
+    y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
+    a = mask[y0:y1, x0:x1, None]
+    f = frame[y0:y1, x0:x1].astype(np.float32)
+    frame[y0:y1, x0:x1] = (f + (person[y0:y1, x0:x1].astype(np.float32) - f) * a + 0.5).astype(np.uint8)
+    return frame
+
+
+def _matte_for(work, proj, plan, layers, cam, W, H, vf):
+    """The person cut-out, only when something needs it (an element "behind" the person or a depth camera move).
+    Returns (matte or None, time spans that need a mask). Without a cut-out, behind-elements are omitted (they would
+    cover the face) and depth moves use their fallbacks; rack is omitted."""
+    spans = [(l.t0 - 0.05, l.t1 + 0.05) for l in layers if l.behind]
+    spans += [(c["t0"], c["t1"]) for c in cam if c["kind"] in L.DEPTH_CAM]
+    if not spans:
+        return None, []
+    from . import matte
+    cutp = work / proj["cut"]
+    st = cutp.stat()
+    sid = f"{cutp.name}|{st.st_size}|{st.st_mtime_ns}|{vf}|{json.dumps(plan.get('autozoom'))}|{plan.get('fit', 'auto')}"
+    try:
+        q = (plan.get("matte") or {}).get("quality", "accurate") if isinstance(plan.get("matte"), dict) else "accurate"
+        mat = matte.Matte(W, H, cache=work / ".matte", quality=q, source_id=sid)
+        print(f"matte: person cut-out ({mat.kind}) for {len(spans)} part(s)", file=sys.stderr)
+        return mat, spans
+    except matte.Missing as e:
+        print(f"matte: {e}. Elements marked \"behind\" are left out (they would cover the face); depth camera moves "
+              "fall back to plain ones",
+              file=sys.stderr)
+        _no_matte(layers, cam)
+        return None, []
+
+
+def _no_matte(layers, cam):
+    """Without a person cut-out: behind-elements are left out (they sit on the head and would cover the face),
+    depth moves become their nearest plain move."""
+    for l in layers:
+        if l.behind:
+            l.gone = True
+            l.behind = False
+    for c in cam:
+        if c["kind"] in L.DEPTH_CAM:
+            c["kind"] = L.FALLBACK_CAM.get(c["kind"], "none")
+    cam[:] = [c for c in cam if c["kind"] != "none"]
+
+
 def render(work: Path, final=False, start=None, end=None, out=None) -> Path:
     from .edit import stamp
     st = stamp(work)  # what this render is made from (for the review page)
     proj = json.loads((work / "project.json").read_text(encoding="utf-8"))
+    proj["_dir"] = str(work)
     plan = json.loads((work / "plan.json").read_text(encoding="utf-8"))
     words = json.loads((work / "words.json").read_text(encoding="utf-8"))
     theme = load_theme(plan.get("theme", "midnight"))
     from . import profile
     plan, theme = profile.apply(plan, theme, log=lambda m: print(m, file=sys.stderr))
     W, H = plan.get("size", proj["size"])
+    from . import safe
+    safe.configure(plan)
     fps = proj["fps"]
+    from . import web
+    web.configure(work, fps)
     src = str(work / proj["cut"])
     layers, cam, explicit = L.build(plan, theme, words, W, H)
     if plan.get("guard", True):
         from . import guard
-        guard.run(layers, guard.Probe(src, W, H, plan.get("focus_y", 0.5), fit_mode(plan, proj, W, H), plan.get("focus_x", 0.5)), W, H, explicit,
-                  log=lambda m: print(m, file=sys.stderr))
+        guard.run(layers, guard.Probe(src, W, H, focus_y(plan, proj, W, H), fit_mode(plan, proj, W, H), plan.get("focus_x", 0.5)), W, H, explicit,
+                  log=lambda m: print(m, file=sys.stderr), cfg=guard.config(plan, theme))
+    web_text(layers, plan, fps, t_off=start or 0.0, t_end=end)
 
     grade = plan.get("grade", theme.get("video", {}).get("grade", ""))
-    fy = plan.get("focus_y", 0.5)
+    fy = focus_y(plan, proj, W, H)
     fxx = plan.get("focus_x", 0.5)  # where to crop sideways (a wide video made into a reel)
     fit = fit_mode(plan, proj, W, H)
     if fit == "blur":  # e.g. a vertical phone video inside a YouTube frame: sharp video over a blurred copy
@@ -95,6 +295,7 @@ def render(work: Path, final=False, start=None, end=None, out=None) -> Path:
         DW, DH = W, H
     if grade:
         vf += "," + grade
+    mat, depth_spans = _matte_for(work, proj, plan, layers, cam, W, H, vf)  # before the sounds: fallbacks change moves
     ss = ["-ss", str(start)] if start is not None else []
     to = ["-t", str(end - (start or 0))] if end is not None else []
     dec = subprocess.Popen(["ffmpeg", "-v", "error", *ss, "-i", src, *to, "-vf", vf, "-f", "rawvideo",
@@ -126,6 +327,7 @@ def render(work: Path, final=False, start=None, end=None, out=None) -> Path:
                             "-movflags", "+faststart", "-shortest", str(out)], stdin=subprocess.PIPE)
     n, fsize, t_start = 0, DW * DH * 3, time.time()
     t_off = start or 0.0
+    on_grid = abs(t_off * fps - round(t_off * fps)) < 1e-3  # a preview from between two frames: masks not cached
     while True:
         buf = dec.stdout.read(fsize)
         if len(buf) < fsize:
@@ -134,9 +336,27 @@ def render(work: Path, final=False, start=None, end=None, out=None) -> Path:
         t = t_off + n / fps
         if ztrack is not None:
             frame = screen.compose(frame, *screen.at(ztrack, t), W, H, plan.get("fit", "auto"))
-        frame = L.camera(frame, t, cam) if cam else frame
-        for lay in layers:
-            if lay.t0 - 0.05 <= t <= lay.t1 + 0.05:
+        mask = None
+        if mat is not None and any(a <= t <= b for a, b in depth_spans):
+            try:
+                mask = mat.mask(frame, key=int(round(t * fps)) if on_grid else None)
+            except Exception as e:  # the cut-out broke mid-way: finish the video without it
+                print(f"\nmatte: the person cut-out stopped ({e}); from here behind-elements are left out and "
+                      "depth moves become plain ones", file=sys.stderr)
+                mat.close()
+                mat = None
+                _no_matte(layers, cam)
+        if cam:
+            frame, mask = L.camera_m(frame, t, cam, mask)
+        on = [lay for lay in layers if lay.t0 - 0.05 <= t <= lay.t1 + 0.05 and not getattr(lay, "gone", False)]
+        back = [lay for lay in on if lay.behind] if mask is not None else []
+        if back:  # drawn first, then the person is laid back over them
+            person = frame.copy()
+            for lay in back:
+                lay.draw(frame, t)
+            frame = _over_person(frame, person, mask)
+        for lay in on:
+            if lay not in back:
                 lay.draw(frame, t)
         enc.stdin.write(frame.tobytes())
         n += 1
@@ -145,6 +365,8 @@ def render(work: Path, final=False, start=None, end=None, out=None) -> Path:
     enc.stdin.close()
     enc.wait()
     dec.wait()
+    if mat is not None:
+        mat.close()
     sys.stderr.write(f"\r  done: {n} frames in {time.time() - t_start:.0f}s\n")
     if enc.returncode != 0:
         raise RuntimeError("encode failed")

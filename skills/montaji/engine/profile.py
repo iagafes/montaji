@@ -1,7 +1,7 @@
 """The creator's saved choices («ملفك»): set once on the setup page, changed any time.
 
 ~/.montaji/profile.json
-  format    reel | youtube | square      the default; a request for another format wins for that video
+  format    reel | youtube      the default; a request for another format wins for that video
   captions  auto | always | off
   theme     a built-in theme or one made from the creator's colours / logo / reference video
   motion    calm | lively | bold | minimal   (motion pack: how titles move, how loud the sounds are)
@@ -9,6 +9,9 @@
   favorite  {"enter": [...], "fx": [...], "exit": [...], "shape": [...], "camera": [...], "transition": [...], "sound": [...]}
   banned    same keys: never used, even if a plan asks for them
   broll     ask | never   ask for B-roll clips after the cut
+  live      ask | auto | never   the live timeline: offer it · open it at start · never mention it
+  review_page  ask | auto | never   the review page after the review video: offer · open · never
+  safe_zone on | off   keep titles and captions out of the Instagram/TikTok button areas (tall reels)
   style     what the reference analysis found (shown back to the creator)
 """
 from __future__ import annotations
@@ -22,7 +25,7 @@ HOME = Path(os.environ.get("MONTAJI_HOME", Path.home() / ".montaji"))
 FILE = HOME / "profile.json"
 THEMES = HOME / "themes"
 
-FORMATS = {"reel": (1080, 1920), "youtube": (1920, 1080), "square": (1080, 1080)}
+FORMATS = {"reel": (1080, 1920), "youtube": (1920, 1080)}
 GROUPS = ("enter", "fx", "exit", "shape", "camera", "transition", "sound")
 
 # Motion packs: what each element does when the plan does not say.
@@ -85,7 +88,7 @@ CAPTION_STYLES = {
 }
 
 DEFAULT = {"version": 1, "done": False, "format": "reel", "captions": "auto", "caption_style": "box", "theme": "midnight",
-           "motion": "lively", "sfx": None, "favorite": {}, "banned": {}, "broll": "ask", "style": {}}
+           "motion": "lively", "sfx": None, "favorite": {}, "banned": {}, "broll": "ask", "live": "ask", "review_page": "ask", "safe_zone": "on", "renderer": "auto", "style": {}}
 
 
 def load() -> dict:
@@ -123,7 +126,7 @@ def set_value(key: str, value: str, done=True) -> dict:
     """`montaji profile set KEY VALUE` (what the assistant runs when the creator asks in chat)."""
     d = load()
     if key == "format" and value not in FORMATS:
-        raise ValueError("format: reel | youtube | square")
+        raise ValueError("format: reel | youtube")
     if key == "captions" and value not in ("auto", "always", "off"):
         raise ValueError("captions: auto | always | off")
     if key == "motion" and value not in PACKS:
@@ -132,12 +135,18 @@ def set_value(key: str, value: str, done=True) -> dict:
         raise ValueError("caption_style: " + " | ".join(CAPTION_STYLES))
     if key == "broll" and value not in ("ask", "never"):
         raise ValueError("broll: ask | never")
+    if key in ("live", "review_page") and value not in ("ask", "auto", "never"):
+        raise ValueError(f"{key}: ask | auto | never")
+    if key == "safe_zone" and value not in ("on", "off"):
+        raise ValueError("safe_zone: on | off")
+    if key == "renderer" and value not in ("auto", "web", "classic"):
+        raise ValueError("renderer: auto | web | classic")
     if key == "sfx":
         value = max(0.0, min(1.0, float(value)))
     if key == "theme":
         from .render import load_theme
         load_theme(value)  # must exist
-    if key not in ("format", "captions", "caption_style", "motion", "broll", "sfx", "theme"):
+    if key not in ("format", "captions", "caption_style", "motion", "broll", "live", "review_page", "safe_zone", "renderer", "sfx", "theme"):
         raise ValueError(f"unknown setting: {key}")
     d[key] = value
     if done:  # a choice made in chat counts as set up; the page waits for «خلصت»
@@ -167,7 +176,9 @@ def summary(d: dict | None = None) -> str:
              f"captions: {d['captions']} · look: {d['caption_style']} ({CAPTION_STYLES[d['caption_style']]['label']})",
              f"theme: {d['theme']}",
              f"motion: {d['motion']} ({p['label']}): {p['guide']}",
-             f"sfx volume: {volume(d)}", f"broll: {d['broll']}"]
+             f"sfx volume: {volume(d)}", f"broll: {d['broll']}",
+             f"live timeline: {d.get('live', 'ask')} · review page after the review video: {d.get('review_page', 'ask')} · "
+             f"safe zone: {d.get('safe_zone', 'on')}"]
     for k in ("favorite", "banned"):
         got = {g: v for g, v in d[k].items() if v}
         if got:
@@ -204,6 +215,9 @@ def apply(plan: dict, theme: dict, log=print) -> tuple[dict, dict]:
             log(f"profile: «{k}» is off in your effects page, skipped")
             it["_skip"] = True
             continue
+        if it.get("behind") and "behind" in ban["camera"]:
+            log(f"profile: «behind the person» is off in your effects page, drawn in front")
+            it["behind"] = False
         if k == "broll":
             pass
         else:

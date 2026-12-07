@@ -1,0 +1,94 @@
+{
+ "name": "news",
+ "label": "شريط أخبار",
+ "about": "أحمر وأبيض وأسود بشرائط عريضة، للأخبار والتحديثات السريعة",
+ "fonts": {
+  "title": "Almarai-ExtraBold",
+  "body": "Almarai-Bold",
+  "caption": "Almarai-ExtraBold"
+ },
+ "colors": {
+  "text": "#FFFFFF",
+  "accent": "#E10600",
+  "accent2": "#FFFFFF",
+  "ink": "#111111",
+  "panel": "#111111"
+ },
+ "title": {
+  "size": 98,
+  "color": "#FFFFFF",
+  "box": {
+   "kind": "solid",
+   "color": "accent",
+   "opacity": 1,
+   "pad": 28
+  },
+  "enter": "wipe",
+  "exit": "wipe",
+  "pos": "top",
+  "mark_color": "#FFD60A"
+ },
+ "tag": {
+  "size": 50,
+  "color": "#111111",
+  "box": {
+   "kind": "solid",
+   "color": "#FFFFFF",
+   "opacity": 1,
+   "pad": 18
+  },
+  "enter": "slide",
+  "exit": "fade",
+  "pos": "upper"
+ },
+ "note": {
+  "size": 56,
+  "color": "#FFFFFF",
+  "box": {
+   "kind": "solid",
+   "color": "#111111",
+   "opacity": 0.85,
+   "pad": 28
+  },
+  "enter": "wipe",
+  "exit": "fade",
+  "pos": "center"
+ },
+ "number": {
+  "size": 160,
+  "color": "#FFFFFF",
+  "box": {
+   "kind": "solid",
+   "color": "accent",
+   "opacity": 1,
+   "pad": 28
+  },
+  "enter": "pop",
+  "exit": "fade",
+  "pos": "center"
+ },
+ "shape": {
+  "color": "accent",
+  "width": 12,
+  "enter": "draw",
+  "exit": "fade"
+ },
+ "caption": {
+  "size": 62,
+  "color": "#FFFFFF",
+  "active": "#FFB4AD",
+  "box": {
+   "kind": "solid",
+   "color": "#111111",
+   "opacity": 0.75,
+   "pad": 16
+  },
+  "shadow": 0,
+  "max_words": 3,
+  "y": 0.7,
+  "mode": "karaoke"
+ },
+ "video": {
+  "grade": "eq=contrast=1.05:saturation=1.0"
+ }
+}

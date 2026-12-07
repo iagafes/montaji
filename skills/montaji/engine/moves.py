@@ -25,6 +25,7 @@ class State:
     draw: float = 1.0          # 0..1 stroke progress for shapes
     shine: float = -1.0        # -1 off, else 0..1 sweep position
     rot: float = 0.0
+    kashida: float = -1.0      # -1 off, else 0..1 how far an Arabic word is stretched (fx "stretch")
 
 
 # ---------- easing ----------
@@ -207,6 +208,12 @@ def _f_shine(s, t, d):
 def _f_tilt(s, t, d):
     """ميلان بسيط ثابت"""
     s.rot += -4.0
+
+
+@fx("stretch")
+def _f_stretch(s, t, d):
+    """مطّ الكشيدة: كلمة عربية تمتد بالكشيدة وتبقى ممدودة"""
+    s.kashida = out_cubic(clamp(t / 0.7)) if t > 0 else 0.0
 
 
 @fx("drift")

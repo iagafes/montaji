@@ -1,0 +1,89 @@
+{
+ "name": "gold",
+ "label": "ذهبي",
+ "about": "أسود فخم مع ذهبي دافئ وكريمي، للمراجعات والمنتجات الفاخرة",
+ "fonts": {
+  "title": "Almarai-ExtraBold",
+  "body": "Almarai-Bold",
+  "caption": "Almarai-ExtraBold"
+ },
+ "colors": {
+  "text": "#FFF8EC",
+  "accent": "#E3B65C",
+  "accent2": "#F5D98F",
+  "ink": "#0E0C09",
+  "panel": "#0E0C09"
+ },
+ "title": {
+  "size": 104,
+  "color": "#F5D98F",
+  "shadow": 10,
+  "glow": 0,
+  "box": null,
+  "enter": "rise",
+  "fx": [],
+  "exit": "fade",
+  "pos": "top",
+  "stroke": 3,
+  "stroke_color": "ink"
+ },
+ "tag": {
+  "size": 50,
+  "color": "#0E0C09",
+  "box": {
+   "kind": "solid",
+   "color": "accent",
+   "opacity": 1,
+   "pad": 20
+  },
+  "enter": "wipe",
+  "exit": "fade",
+  "pos": "upper"
+ },
+ "note": {
+  "size": 58,
+  "color": "#FFF8EC",
+  "box": {
+   "kind": "glass",
+   "color": "#0E0C09",
+   "opacity": 0.55,
+   "pad": 30
+  },
+  "enter": "fade",
+  "exit": "fade",
+  "pos": "center"
+ },
+ "number": {
+  "size": 170,
+  "color": "accent",
+  "shadow": 12,
+  "enter": "spring",
+  "fx": [],
+  "exit": "fade",
+  "pos": "center"
+ },
+ "shape": {
+  "color": "accent",
+  "width": 12,
+  "enter": "draw",
+  "exit": "fade"
+ },
+ "caption": {
+  "size": 62,
+  "color": "#FFF8EC",
+  "active": "accent2",
+  "box": {
+   "kind": "solid",
+   "color": "#0E0C09",
+   "opacity": 0.8,
+   "pad": 16
+  },
+  "shadow": 0,
+  "max_words": 3,
+  "y": 0.7,
+  "mode": "karaoke"
+ },
+ "video": {
+  "grade": "eq=contrast=1.06:saturation=0.95"
+ }
+}

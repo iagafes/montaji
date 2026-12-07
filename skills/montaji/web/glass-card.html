@@ -1,0 +1,25 @@
+<!-- glass-card: بطاقة زجاج حقيقي يضبب الفيديو اللي وراها، بلمعة تمر عليها، والكلمات تطلع وحدة وحدة. vars: y (0-1، الأساسي 0.24)، hi (كلمة بلون الثيم) -->
+<!doctype html><html dir="rtl"><head></head><body>
+<style>
+#c{position:absolute;left:50%;transform:translate(-50%,-50%);width:max-content;max-width:calc(var(--W)*.74);box-sizing:border-box;padding:calc(34px*var(--u)) calc(52px*var(--u));
+ border-radius:calc(44px*var(--u));background:linear-gradient(135deg,rgba(255,255,255,.20),rgba(255,255,255,.04)),rgba(12,18,30,.22);
+ border:calc(2.5px*var(--u)) solid rgba(255,255,255,.55);box-shadow:0 calc(24px*var(--u)) calc(70px*var(--u)) rgba(0,0,0,.35),inset 0 calc(2px*var(--u)) 0 rgba(255,255,255,.6);
+ overflow:hidden;font-family:var(--font-title);font-size:calc(96px*var(--u));line-height:1.25;color:#fff;text-align:center;text-shadow:0 calc(4px*var(--u)) calc(18px*var(--u)) rgba(0,0,0,.35)}
+#c .w{display:inline-block;margin:0 .14em}
+#c .hi{color:var(--accent)}
+#shine{position:absolute;top:-20%;bottom:-20%;width:35%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.55),transparent);filter:blur(calc(6px*var(--u)))}
+</style>
+<div id="c" data-glass><div id="shine"></div><span id="t"></span></div>
+<script>
+const M=window.MONTAJI,c=document.getElementById('c'),sh=document.getElementById('shine');
+c.style.top=((M.vars.y??0.24)*100)+'%';
+const words=(M.text||'').split(/\s+/).filter(Boolean),hi=new Set(String(M.vars.hi||'').split(/\s+/));
+const T=document.getElementById('t');words.forEach(w=>{const e=document.createElement('span');e.className='w'+(hi.has(w)?' hi':'');e.textContent=w;T.appendChild(e)});
+const W=[...c.querySelectorAll('.w')];
+const cl=x=>Math.max(0,Math.min(1,x)),back=p=>1+2.7*Math.pow(p-1,3)+1.7*Math.pow(p-1,2),out=p=>1-Math.pow(1-p,3);
+window.seek=t=>{const D=M.dur,inP=cl(t/.55),outP=cl((t-(D-.35))/.35);
+ const s=.82+.18*back(inP);c.style.opacity=Math.min(cl(t/.25),1-outP);
+ c.style.transform=`translate(-50%,-50%) scale(${s*(1-.08*out(outP))})`;c.style.filter=`blur(${(1-out(inP))*14+outP*10}px)`;
+ W.forEach((w,i)=>{const p=out(cl((t-.18-i*.09)/.35));w.style.opacity=p;w.style.transform=`translateY(${(1-p)*40}px)`;w.style.filter=`blur(${(1-p)*8}px)`});
+ const sp=cl((t-.6)/.9);sh.style.left=(-40+sp*150)+'%';sh.style.opacity=sp>0&&sp<1?1:0;};
+</script></body></html>

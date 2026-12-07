@@ -1,12 +1,14 @@
 """montaji command line.
 
-  montaji start VIDEO [--format reel|youtube|square] [--captions auto|always|off] [--work DIR] [--gap 0.35] [--no-cut] [--lang ar]
+  montaji start VIDEO [--format reel|youtube] [--captions auto|always|off] [--work DIR] [--gap 0.35] [--no-cut] [--lang ar]
   montaji render WORK [--final] [--from S --to E]
   montaji sheet WORK [--n 12]
   montaji review WORK                   local review page (click to play, fix words, restore cuts)
   montaji fix WORK "خطأ" "صح" [--once]   fix a word everywhere + remember it (glossary)
   montaji glossary [add|remove] ...     channel glossary
   montaji fillers WORK [--apply auto|all|ids]   fillers, stutters, retakes
+  montaji live WORK [--open]                    live timeline (watch the edit; edit when idle)
+  montaji safe WORK                             safe zone check for reels (picture + list)
   montaji clean WORK [--apply auto|all|ids]     garbled / mumbled / looping stretches
   montaji shorts WORK · short WORK FROM [TO] [--name N]   shorts from a long video
   montaji upload WORK                   captions.srt + chapters.txt + description.txt
@@ -70,7 +72,7 @@ def cmd_start(a):
     work = Path(a.work).expanduser() if a.work else src.parent / f"{src.stem}-montaji"
     work.mkdir(parents=True, exist_ok=True)
     info = media.probe(str(src))
-    size = {"reel": "1080x1920", "youtube": "1920x1080", "square": "1080x1080"}.get(a.format, a.size)
+    size = {"reel": "1080x1920", "youtube": "1920x1080"}.get(a.format, a.size)
     W, H = (int(x) for x in size.split("x"))
     fps = info["fps"] if 20 <= info["fps"] <= 61 else 30
     print(f"source {info['w']}x{info['h']} {info['fps']}fps {info['dur']:.1f}s", file=sys.stderr)
@@ -107,7 +109,7 @@ def cmd_start(a):
     if not a.no_cut and info["dur"] >= 30 and kept > 0.93 * info["dur"]:
         print("note: almost nothing was cut (noisy room or non-stop talking). Read transcript.txt and cut the "
               "stumbles, repeats and side talk by hand: montaji remove WORK --from S --to E", file=sys.stderr)
-    media.cut(str(src), segs, str(work / "cut.mov"), fps, max_h=int(H * 1.0))
+    media.cut(str(src), segs, str(work / "cut.mov"), fps, max_h=media.cut_height(info["w"], info["h"], W, H))
     (work / "cut_proxy.mp4").unlink(missing_ok=True)
     (work / "project.json").write_text(json.dumps({"source": str(src), "cut": "cut.mov", "fps": fps,
                                                    "size": [W, H], "source_size": [info["w"], info["h"]], "source_dur": info["dur"],
@@ -125,11 +127,20 @@ def cmd_start(a):
     else:  # re-run on an existing work folder: keep the plan, update size/captions if asked
         d = json.loads(plan.read_text(encoding="utf-8"))
         if a.captions_set:
-            d["captions"] = dict(d.get("captions", {}), show=a.captions)
+            from .layers import caption_cfg
+            d["captions"] = dict(caption_cfg(d), show=a.captions)
         if a.theme_set:
             d["theme"] = a.theme
         plan.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"WORK {work}")
+    mode = prof.get("live", "ask")
+    if mode == "auto":
+        from . import live
+        url = live.launch(work)
+        print(f"LIVE {url}  (the live timeline is open; tell the user in one line)" if url else "note: the live timeline did not start")
+    elif mode == "ask":
+        print("OFFER live timeline: tell the user in one line that if they want to follow the edit live they can say "
+              "«افتح التايم لاين» and you will open the page (you run the command, they type nothing)")
     print(transcript_text(cw))
 
 
@@ -137,6 +148,11 @@ def cmd_render(a):
     from .render import render
     out = render(Path(a.work).expanduser(), final=a.final, start=a.start, end=a.end)
     print(out)
+    if not a.final and a.start is None and a.end is None:
+        from . import profile
+        d = profile.load()
+        rp, lv = d.get("review_page", "ask"), d.get("live", "ask")
+        print(f"NEXT review page: {rp} (open it with: montaji review WORK) · live timeline: {lv} (montaji live WORK --open)")
     if a.final:
         from . import outro
         print("\nOUTRO (pass this to the user word for word after sending the file):")
@@ -202,7 +218,16 @@ def cmd_try(a):
     from . import gallery
     out = Path(a.out).expanduser() if a.out else media.CACHE / "try.mp4"
     out.parent.mkdir(parents=True, exist_ok=True)
-    print(gallery.try_combo(a.theme, a.text, a.enter, a.fx or [], a.exit, out))
+    print(gallery.try_combo(a.theme, a.text, a.enter, a.fx or [], a.exit, out, web=a.web, vars_=json.loads(a.vars) if a.vars else None))
+
+
+def cmd_web(a):
+    from . import web
+    if not web.find_chrome():
+        print("note: no Chrome / Edge / Chromium on this machine: browser moves are skipped (set CHROME_PATH if it is somewhere else)")
+    for m in web.library():
+        print(f"{m['name']}: {m['about']}")
+    print('use: {"kind":"html","src":"<name or your .html>","text":"...","vars":{...},"on":"<word>","for":3}  ·  try: montaji try "نص" --web <name>')
 
 
 def cmd_theme_from(a):
@@ -397,6 +422,40 @@ def cmd_clean(a):
     print(clean.apply(w, picks) if picks else "nothing to cut")
 
 
+def cmd_live(a):
+    from . import live
+    live.serve(Path(a.work).expanduser(), a.port, a.open)
+
+
+def cmd_safe(a):
+    from . import safe
+    work = Path(a.work)
+    res = safe.check(work)
+    if not res["tall"]:
+        print("safe zone: only checked for tall (9:16) reels; this video is not one")
+        return
+    if not res["enabled"]:
+        print(f"safe zone: check is off ({'in your profile' if res['off_by'] == 'profile' else 'in this plan'}); nothing was checked")
+        return
+    if not res["problems"]:
+        print("safe zone: OK for titles, tags and numbers. captions measured from their real size")
+    for p in res["problems"]:
+        print(f"safe zone: «{p['what']}» at {p['t0']:.1f}-{p['t1']:.1f}s touches the top/bottom/right area the apps cover")
+    rv = work / "review.mp4"
+    from . import edit
+    stale = rv.exists() and not ((work / "review.stamp").exists() and (work / "review.stamp").read_text() == edit.stamp(work))
+    if stale:
+        print("note: review.mp4 is older than the current plan. Run render, then safe again, to get a matching picture.")
+    elif rv.exists():
+        out = safe.sheet(work, res, rv, work / "safe_check.jpg")
+        if out:
+            print(f"SHEET {out}  (red = covered by Instagram/TikTok buttons and captions)")
+    else:
+        print("note: run render first to get the picture")
+    if res["problems"]:
+        sys.exit(2)
+
+
 def cmd_fillers(a):
     from . import edit, fillers
     w = edit.Work(a.work)
@@ -556,10 +615,47 @@ def cmd_doctor(a):
     except Exception:
         if not shutil.which("yt-dlp"):
             print("optional: yt-dlp (needed only to analyse a channel or video link)")
+    try:  # optional: the person cut-out (text behind the person, depth camera moves)
+        from . import matte
+        kind = matte.available()
+        print(f"person cut-out: {kind}" if kind else "optional: person cut-out (\"behind\" + depth camera moves): "
+              + ("install the Xcode command line tools: xcode-select --install" if sys.platform == "darwin"
+                 else "put a person-matting .onnx in ~/.montaji/models (see references/plan.md)"))
+    except Exception as e:
+        print(f"optional: person cut-out not available ({e})")
     print(f"python: {sys.executable}")
     print("ready" if ok else "fix the items above: run `montaji.py deps` (and install ffmpeg), see references/setup.md")
     if not ok:
         sys.exit(1)
+
+
+FEED_TEXT = {"remove": "قص كلام", "restore": "رجّع سكتة", "fillers": "قص الحشو والإعادات", "clean": "قص كلام غير واضح",
+             "fix": "صحّح كلمة", "undo": "تراجع عن خطوة", "render": "رندر الفيديو", "broll": "حطّ لقطات B-roll"}
+
+
+def _run(a):
+    """Run a command. The ones that change the work folder tell the live timeline (busy + a feed line)."""
+    work = getattr(a, "work", None)
+    if a.cmd == "start":  # a re-run on an existing folder rewrites the plan: take the same lock
+        src = Path(a.video).expanduser()
+        work = a.work or src.parent / f"{src.stem}-montaji"
+        if Path(work).expanduser().is_dir():
+            from . import live
+            with live.working(Path(work).expanduser(), "إعادة تجهيز الفيديو (start)"):
+                return a.f(a)
+    changes = a.cmd in FEED_TEXT and not (a.cmd in ("clean", "fillers") and not getattr(a, "apply", None))
+    if changes and work and Path(work).expanduser().is_dir():
+        from . import live
+        text = FEED_TEXT[a.cmd]
+        if a.cmd == "fix":
+            text += f": «{a.wrong}» ← «{a.right}»"
+        elif a.cmd == "remove":
+            text += f" من {a.start:g} إلى {a.end:g}ث"
+        elif a.cmd == "render":
+            text += " (نهائي)" if a.final else " (مراجعة)"
+        with live.working(Path(work).expanduser(), text):
+            return a.f(a)
+    return a.f(a)
 
 
 def main(argv=None):
@@ -572,7 +668,7 @@ def main(argv=None):
     s.add_argument("--fresh", action="store_true", help="forget fixes and restored cuts made in review")
     s.add_argument("--no-cut", action="store_true")
     s.add_argument("--size", default=None)
-    s.add_argument("--format", choices=["reel", "youtube", "square"], help="reel 1080x1920 · youtube 1920x1080 · square 1080x1080")
+    s.add_argument("--format", choices=["reel", "youtube"], help="reel 1080x1920 · youtube 1920x1080")
     s.add_argument("--captions", choices=["auto", "always", "off"], default=None,
                    help="auto: captions hide while a title shows · always: captions + titles · off: titles and graphics only")
     s.add_argument("--lang", default="ar")
@@ -602,7 +698,11 @@ def main(argv=None):
     tr.add_argument("--exit", default="fade")
     tr.add_argument("--theme", default="midnight")
     tr.add_argument("--out")
+    tr.add_argument("--web", help="a browser move from web/ (montaji web) or your own .html")
+    tr.add_argument("--vars", help='JSON for the page, e.g. \'{"hi":"word"}\'')
     tr.set_defaults(f=cmd_try)
+    wb = sub.add_parser("web", help="browser moves (HTML/CSS/JS pages drawn by Chrome over the video)")
+    wb.set_defaults(f=cmd_web)
     tf = sub.add_parser("theme-from")
     tf.add_argument("image")
     tf.add_argument("name")
@@ -636,6 +736,14 @@ def main(argv=None):
     rm.add_argument("--from", dest="start", type=float, required=True)
     rm.add_argument("--to", dest="end", type=float, required=True)
     rm.set_defaults(f=cmd_remove)
+    lv = sub.add_parser("live", help="live timeline: watch the edit as it happens; edit it yourself when the assistant is idle")
+    lv.add_argument("work")
+    lv.add_argument("--port", type=int, default=0)
+    lv.add_argument("--open", action="store_true", help="open it in the browser")
+    lv.set_defaults(f=cmd_live)
+    sf = sub.add_parser("safe", help="check titles and captions against the Instagram/TikTok safe zone (+ a picture)")
+    sf.add_argument("work")
+    sf.set_defaults(f=cmd_safe)
     cl = sub.add_parser("clean", help="find mumbled / garbled / looping stretches the speech-to-text was unsure about; --apply cuts them")
     cl.add_argument("work")
     cl.add_argument("--apply", nargs="+", help="auto (the ✓ ones) · all · or ids")
@@ -656,7 +764,7 @@ def main(argv=None):
     sh1.add_argument("start", type=int)
     sh1.add_argument("to", type=int, nargs="?")
     sh1.add_argument("--name")
-    sh1.add_argument("--format", choices=["reel", "youtube", "square"], default="reel")
+    sh1.add_argument("--format", choices=["reel", "youtube"], default="reel")
     sh1.set_defaults(f=cmd_short)
     mo = sub.add_parser("moments", help="best frames for a cover (clear face, sharp, lit) + a numbered sheet")
     mo.add_argument("work")
@@ -708,7 +816,7 @@ def main(argv=None):
     sa.set_defaults(f=cmd_shape_add)
     a = p.parse_args(argv)
     try:
-        a.f(a)
+        _run(a)
     except ValueError as e:  # a user-level problem: one clear line, no traceback
         print(f"error: {e}", file=sys.stderr)
         sys.exit(1)

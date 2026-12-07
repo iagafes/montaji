@@ -1,0 +1,83 @@
+{
+ "name": "bold",
+ "label": "جريء",
+ "about": "أسود وأبيض مع أصفر فاقع للكلمة المهمة، كابشن كبير بحدود سوداء (ستايل الريلز التعليمية)",
+ "fonts": {
+  "title": "Tajawal-Black",
+  "body": "IBMPlexSansArabic-Bold",
+  "caption": "Tajawal-ExtraBold"
+ },
+ "colors": {
+  "text": "#FFFFFF",
+  "accent": "#FFD60A",
+  "accent2": "#FFD60A",
+  "ink": "#000000",
+  "panel": "#000000"
+ },
+ "title": {
+  "size": 124,
+  "stroke": 10,
+  "stroke_color": "ink",
+  "shadow": 0,
+  "glow": 0,
+  "box": null,
+  "enter": "slam",
+  "fx": [
+   "beat"
+  ],
+  "exit": "fade",
+  "pos": "top"
+ },
+ "tag": {
+  "size": 56,
+  "color": "#000000",
+  "box": {
+   "kind": "solid",
+   "color": "accent",
+   "opacity": 1,
+   "pad": 20
+  },
+  "enter": "pop",
+  "exit": "fade",
+  "pos": "upper"
+ },
+ "note": {
+  "size": 62,
+  "stroke": 6,
+  "stroke_color": "ink",
+  "box": null,
+  "enter": "words",
+  "exit": "fade",
+  "pos": "center"
+ },
+ "number": {
+  "size": 190,
+  "color": "accent",
+  "stroke": 10,
+  "stroke_color": "ink",
+  "enter": "slam",
+  "exit": "shrink",
+  "pos": "center"
+ },
+ "shape": {
+  "color": "accent",
+  "width": 12,
+  "enter": "draw",
+  "exit": "fade"
+ },
+ "caption": {
+  "size": 74,
+  "color": "#FFFFFF",
+  "active": "accent",
+  "stroke": 8,
+  "stroke_color": "ink",
+  "box": null,
+  "shadow": 0,
+  "max_words": 2,
+  "y": 0.7,
+  "mode": "karaoke"
+ },
+ "video": {
+  "grade": "eq=contrast=1.08:saturation=1.08"
+ }
+}

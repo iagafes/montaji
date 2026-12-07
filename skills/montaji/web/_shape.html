@@ -1,0 +1,114 @@
+<!-- _shape: يرسم أشكال مونتاجي (سهم، دائرة، خط...) بالمتصفح: خط ناعم ينرسم قدامك ورأس قلم يلمع. يستخدمه المحرّك نفسه، مو للخطة مباشرة -->
+<!doctype html><html><head></head><body>
+<style>
+#wrap{position:absolute;left:50%;top:50%;transform-origin:50% 50%;will-change:transform,filter,opacity}
+svg{display:block;overflow:visible}
+</style>
+<div id="wrap"><svg id="svg" xmlns="http://www.w3.org/2000/svg"></svg></div>
+<script>
+const M = window.MONTAJI, V = M.vars, u = +V.u || 1;
+const NS = 'http://www.w3.org/2000/svg';
+const svg = document.getElementById('svg'), wrap = document.getElementById('wrap');
+const size = V.size, aspect = V.aspect || 1, width = V.width, color = V.color || '#fff';
+const W = size, H = size * aspect, pad = Math.floor(width * 2) + 4;  // the same room as the classic drawing
+svg.setAttribute('width', W + 2 * pad); svg.setAttribute('height', H + 2 * pad);
+if (V.flip) svg.style.transform = 'scaleX(-1)';
+
+// montaji's tiny path language (engine/shapes.py) -> SVG paths in pixels, one per stroke, in drawing order
+function parse(path, sx, sy, off) {
+  const tok = String(path).replace(/,/g, ' ').trim().split(/\s+/);
+  let i = 0, out = [], cur = '', pos = [0, 0], start = [0, 0];
+  const P = (x, y) => [x * sx + off, y * sy + off];
+  const num = () => parseFloat(tok[i++]);
+  const flush = () => { if (cur && /[LQCA]/.test(cur)) out.push(cur); cur = ''; };
+  while (i < tok.length) {
+    const c = tok[i++];
+    if (c === 'M') { flush(); pos = start = P(num(), num()); cur = `M ${pos[0]} ${pos[1]}`; }
+    else if (c === 'L') { pos = P(num(), num()); cur += ` L ${pos[0]} ${pos[1]}`; }
+    else if (c === 'Q') { const a = P(num(), num()), b = P(num(), num()); cur += ` Q ${a[0]} ${a[1]} ${b[0]} ${b[1]}`; pos = b; }
+    else if (c === 'C') { const a = P(num(), num()), b = P(num(), num()), d = P(num(), num()); cur += ` C ${a[0]} ${a[1]} ${b[0]} ${b[1]} ${d[0]} ${d[1]}`; pos = d; }
+    else if (c === 'O') { flush(); const cx = num() * sx + off, cy = num() * sy + off, r = num(); const rx = r * sx, ry = r * sy;
+      out.push(`M ${cx} ${cy - ry} A ${rx} ${ry} 0 1 1 ${cx} ${cy + ry} A ${rx} ${ry} 0 1 1 ${cx} ${cy - ry}`); }
+    else if (c === 'Z') { cur += ' Z'; pos = start; }
+  }
+  flush();
+  return out;
+}
+
+const glow = +V.glow || 0;
+const g = document.createElementNS(NS, 'g');
+if (glow) g.style.filter = `drop-shadow(0 0 ${glow * 0.8}px ${color}) drop-shadow(0 0 ${glow * 1.8}px ${color})`;
+svg.appendChild(g);
+const D = parse(V.path, W / 100, H / 100, pad);
+// the same strokes in montaji's 100x100 units: how far the pen has gone is measured there, like the classic drawing
+const unit100 = parse(V.path, 1, 1, 0).map(d => { const q = document.createElementNS(NS, 'path'); q.setAttribute('d', d); return q; });
+const ruler = document.createElementNS(NS, 'svg'); ruler.style.position = 'absolute'; ruler.style.visibility = 'hidden';
+unit100.forEach(q => ruler.appendChild(q)); document.body.appendChild(ruler);
+// a filled shape: one path of every stroke together, even-odd, so an inner outline stays a hole
+const filler = document.createElementNS(NS, 'path');
+filler.setAttribute('d', D.join(' ')); filler.setAttribute('fill', color); filler.setAttribute('fill-rule', 'evenodd');
+filler.style.visibility = 'hidden';
+g.appendChild(filler);
+const paths = D.map(d => {
+  const p = document.createElementNS(NS, 'path');
+  p.setAttribute('d', d);
+  p.setAttribute('fill', 'none'); p.setAttribute('stroke', color); p.setAttribute('stroke-width', width);
+  p.setAttribute('stroke-linecap', 'round'); p.setAttribute('stroke-linejoin', 'round');
+  g.appendChild(p);
+  return p;
+});
+const lens = paths.map(p => p.getTotalLength()), lens100 = unit100.map(q => q.getTotalLength());
+// per stroke: distance along it in 100x100 units -> distance in pixels (a stretched shape changes the ratio along the way)
+const maps = unit100.map((q, k) => {
+  const n = 96, L = lens100[k], tab = [[0, 0]];
+  let prev = q.getPointAtLength(0), acc = 0;
+  for (let i = 1; i <= n; i++) {
+    const d = L * i / n, pt = q.getPointAtLength(d);
+    acc += Math.hypot((pt.x - prev.x) * W / 100, (pt.y - prev.y) * H / 100);
+    tab.push([d, acc]); prev = pt;
+  }
+  const sc = acc > 0 ? lens[k] / acc : 1;  // keep it exactly on the drawn path's own length
+  return d => { if (d <= 0) return 0; if (d >= L) return lens[k];
+    const i = Math.min(n, Math.floor(d / L * n)), a = tab[i], b = tab[Math.min(n, i + 1)];
+    const f = b[0] > a[0] ? (d - a[0]) / (b[0] - a[0]) : 0; return (a[1] + (b[1] - a[1]) * f) * sc; };
+});
+const total = lens100.reduce((a, b) => a + b, 0);
+// the pen tip: a small bright point at the end of the line while it is being drawn
+const tip = document.createElementNS(NS, 'circle');
+tip.setAttribute('r', width * 0.62); tip.setAttribute('fill', '#fff');
+tip.style.filter = `drop-shadow(0 0 ${width * 0.9}px ${color}) drop-shadow(0 0 ${width * 2}px ${color})`;
+svg.appendChild(tip);
+
+function stroke(progress) {
+  let left = total * Math.max(0, progress), tipAt = null;
+  paths.forEach((p, k) => {
+    const L = lens[k], L100 = lens100[k], v100 = Math.max(0, Math.min(L100, left));
+    const vis = maps[k](v100);
+    p.style.strokeDasharray = `${L} ${L + 1}`;
+    p.style.strokeDashoffset = L - vis;
+    p.style.visibility = vis > 0.01 ? 'visible' : 'hidden';
+    if (v100 > 0 && v100 < L100) tipAt = p.getPointAtLength(vis);  // the tip sits exactly on the end of the line
+    left -= L100;
+  });
+  const drawing = progress > 0.001 && progress < 0.999 && tipAt;
+  tip.style.visibility = drawing ? 'visible' : 'hidden';
+  if (drawing) { tip.setAttribute('cx', tipAt.x); tip.setAttribute('cy', tipAt.y); }
+  filler.style.visibility = progress >= 1 && V.fill ? 'visible' : 'hidden';
+}
+</script>
+<script src="_moves.js"></script>
+<script>
+wrap.style.transform = 'translate(-50%,-50%)';
+window.seek = t => {
+  const s = state(t);
+  const rot = -((V.rot || 0) + s.rot);  // montaji turns counter-clockwise for positive degrees
+  wrap.style.opacity = s.alpha;
+  wrap.style.transform = `translate(-50%,-50%) translate(${s.dx * u}px,${s.dy * u}px) rotate(${rot}deg) scale(${s.scale})`;
+  wrap.style.filter = s.blur > 0.05 ? `blur(${s.blur * u * 0.6}px)` : '';
+  // wipe: shows from the right edge with a soft edge, the same as the titles
+  if (s.reveal < 1) { const e = (1 - s.reveal) * 100; wrap.style.webkitMaskImage = wrap.style.maskImage = `linear-gradient(to right, transparent ${e - 3}%, #000 ${e + 3}%)`; }
+  else wrap.style.webkitMaskImage = wrap.style.maskImage = 'none';
+  stroke(s.draw);
+};
+window.seek(0);
+</script></body></html>

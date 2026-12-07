@@ -1,0 +1,97 @@
+{
+ "name": "pop",
+ "label": "ألوان جريئة",
+ "about": "بنفسجي وليموني فاقعين بلوحات ملونة، مرح وسريع للتريندات والترفيه",
+ "fonts": {
+  "title": "Tajawal-Black",
+  "body": "IBMPlexSansArabic-Bold",
+  "caption": "Tajawal-ExtraBold"
+ },
+ "colors": {
+  "text": "#FFFFFF",
+  "accent": "#C6FF3D",
+  "accent2": "#7B2FF7",
+  "ink": "#1A0B3D",
+  "panel": "#7B2FF7"
+ },
+ "title": {
+  "size": 112,
+  "color": "#1A0B3D",
+  "box": {
+   "kind": "solid",
+   "color": "accent",
+   "opacity": 1,
+   "pad": 30
+  },
+  "enter": "slam",
+  "fx": [
+   "tilt"
+  ],
+  "exit": "shrink",
+  "pos": "top"
+ },
+ "tag": {
+  "size": 54,
+  "color": "#FFFFFF",
+  "box": {
+   "kind": "solid",
+   "color": "accent2",
+   "opacity": 1,
+   "pad": 20
+  },
+  "enter": "spring",
+  "exit": "fade",
+  "pos": "upper"
+ },
+ "note": {
+  "size": 58,
+  "color": "#FFFFFF",
+  "box": {
+   "kind": "solid",
+   "color": "accent2",
+   "opacity": 0.92,
+   "pad": 28
+  },
+  "enter": "pop",
+  "exit": "shrink",
+  "pos": "center"
+ },
+ "number": {
+  "size": 180,
+  "color": "accent",
+  "stroke": 10,
+  "stroke_color": "ink",
+  "enter": "slam",
+  "fx": [
+   "shake"
+  ],
+  "exit": "shrink",
+  "pos": "center"
+ },
+ "shape": {
+  "color": "accent",
+  "width": 12,
+  "enter": "draw",
+  "exit": "fade"
+ },
+ "caption": {
+  "size": 68,
+  "color": "#FFFFFF",
+  "active": "accent",
+  "stroke": 0,
+  "stroke_color": "ink",
+  "box": {
+   "kind": "solid",
+   "color": "#1A0B3D",
+   "opacity": 0.9,
+   "pad": 14
+  },
+  "shadow": 0,
+  "max_words": 2,
+  "y": 0.7,
+  "mode": "karaoke"
+ },
+ "video": {
+  "grade": "eq=contrast=1.08:saturation=1.15"
+ }
+}

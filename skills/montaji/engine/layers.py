@@ -1,6 +1,7 @@
 """Turn plan items into drawable layers."""
 from __future__ import annotations
 
+import sys
 import math
 import re
 from pathlib import Path
@@ -28,6 +29,50 @@ def norm(s: str) -> str:
     s = TASHKEEL.sub("", s)
     s = re.sub(r"[أإآٱ]", "ا", s).replace("ة", "ه").replace("ى", "ي")
     return re.sub(r"[^\w]", "", s).lower()
+
+
+# ---------------- kashida (fx "stretch") ----------------
+NO_LEFT_JOIN = set("اأإآٱدذرزوؤةءى")  # letters that never join the next one: no tatweel after them
+TATWEEL = "\u0640"
+
+
+def _ar_letter(c: str) -> bool:
+    return "\u0620" <= c <= "\u064A" or c in "پچژگکیٹ"
+
+
+def kashida_spot(word: str) -> int | None:
+    """Where a tatweel goes in this word: before its last joined letter (the calligrapher's usual place)."""
+    idx = [i for i, c in enumerate(word) if _ar_letter(c)]
+    best = None
+    for a, b in zip(idx, idx[1:]):
+        if word[a] in NO_LEFT_JOIN or word[b] == "ء" or any(not TASHKEEL.match(c) for c in word[a + 1:b]):
+            continue  # does not join, or something other than a mark sits between
+        if word[a] == "ل" and word[b] in "اأإآٱ":
+            continue  # lam-alef is one shape
+        best = b
+    return best
+
+
+def kashida_word(text: str, want: str | None = None, marks=()) -> int | None:
+    """Which word of the text gets stretched: the one asked for, else a marked one, else the longest that can."""
+    ws = text.split(" ")
+    ok = [i for i, w in enumerate(ws) if kashida_spot(w) is not None]
+    if not ok:
+        return None
+    for q in ([want] if want else []) + list(marks):
+        hit = [i for i in ok if norm(q) and norm(q) == norm(ws[i])]
+        if hit:
+            return hit[0]
+    return max(ok, key=lambda i: sum(_ar_letter(c) for c in ws[i]))
+
+
+def kashida_text(text: str, wi: int | None, n: int) -> str:
+    if wi is None or n <= 0:
+        return text
+    ws = text.split(" ")
+    k = kashida_spot(ws[wi])
+    ws[wi] = ws[wi][:k] + TATWEEL * n + ws[wi][k:]
+    return " ".join(ws)
 
 
 # ---------------- timing ----------------
@@ -83,6 +128,39 @@ def resolve_box(theme, box):
     return b
 
 
+def _rgb(c):
+    c = str(c).lstrip("#")
+    try:
+        return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4)) if len(c) >= 6 else None
+    except ValueError:
+        return None
+
+
+def mark_color(theme, st):
+    """The highlight colour for marked words: kept when it stands out from the rest of the words and from the
+    box behind them, otherwise the theme colour that stands out most (a mark that vanishes is no mark)."""
+    want = color_of(theme, st.get("mark_color", "accent"))
+    box = resolve_box(theme, st.get("box"))
+    bc = _rgb(box.get("color")) if box and box.get("kind", "solid") in ("solid", "glass") and box.get("opacity", 1) >= 0.5 else None
+    tc = _rgb(color_of(theme, st.get("color")))
+
+    def dist(a, b):
+        return sum((x - y) ** 2 for x, y in zip(a, b)) ** 0.5
+
+    def ok(c):
+        r = _rgb(c)
+        return r is not None and (tc is None or dist(r, tc) >= 90) and (bc is None or dist(r, bc) >= 120)
+
+    if ok(want) or _rgb(want) is None:
+        return want
+
+    def score(c):
+        r = _rgb(c)
+        return -1 if r is None else min(dist(r, tc) if tc else 999, dist(r, bc) if bc else 999)
+    cols = theme["colors"]
+    opts = [cols.get("accent"), cols.get("accent2"), color_of(theme, st.get("stroke_color", "ink")), cols.get("ink"), cols.get("text"), "#FFD60A", "#FFFFFF", "#111111"]
+    return max((c for c in opts if c), key=score)
+
 def rotate(sp: fx.Sprite, deg: float) -> fx.Sprite:
     if abs(deg) < 0.05:
         return sp
@@ -107,6 +185,7 @@ def shine_mask(h, w, p, width=0.18):
 class Layer:
     kind = "layer"
     z = 10
+    behind = False  # "behind": true in the plan: drawn behind the person (needs the person cut-out)
 
     def __init__(self, t0, t1, enter="fade", fx_=(), exit_="fade", tin=0.35, tout=0.3, x=0.5, y=0.5):
         self.t0, self.t1 = t0, t1
@@ -118,10 +197,58 @@ class Layer:
         return moves.evaluate(t, self.t0, self.t1, self.enter, self.fx, self.exit, self.tin, self.tout)
 
     def visible(self, t):
-        return self.t0 <= t <= self.t1
+        return not getattr(self, "gone", False) and self.t0 <= t <= self.t1
 
     def draw(self, frame, t):
         raise NotImplementedError
+
+
+def draw_web(frame, frames, info, k, cx, cy, blur=22, scale=1.0, alpha=1.0, dx=0.0, dy=0.0):
+    """Composite frame k of a browser drawing whose crop centre goes to (cx, cy)."""
+    k = min(len(frames) - 1, max(0, k))
+    f = np.asarray(frames[k])
+    a = f[..., 3].astype(np.float32) / 255
+    g = np.asarray(info["glass"][k]).astype(np.float32) / 255 if info.get("glass") is not None else None
+    if a.max() <= 0.003 and (g is None or g.max() <= 0.003):
+        return
+    sp = fx.Sprite(f[..., :3][..., ::-1].astype(np.float32) * a[..., None], a, g, blur)
+    if scale != 1 or alpha < 1:
+        sp = sp.transformed(scale=scale, alpha=alpha)
+    fx.place(frame, sp, cx + dx, cy + dy)
+
+
+def web_times(t0, t1, fps, t_off=0.0):
+    """Video frame numbers m0..m1 inside [t0, t1] and their times from t0 (frames fall on t_off + m / fps)."""
+    m0 = math.ceil((t0 - t_off) * fps - 1e-6)
+    m1 = math.floor((t1 - t_off) * fps + 1e-6)
+    if m1 < m0:
+        raise ValueError("too short to draw")
+    return m0, [t_off + m / fps - t0 for m in range(m0, m1 + 1)]
+
+
+def web_render(lay, page, vars_, fps, t_off, text_="", font=None, log=None):
+    """Draw one engine element with the browser at the exact video frame times.
+    Returns the tuple the draw code keeps: (frames, info, ox, oy, fps, t_off, m0)."""
+    from . import web
+    m0, times = web_times(lay.t0, lay.t1, fps, t_off)
+    data = {"text": text_, "vars": vars_, "dur": lay.t1 - lay.t0, "fps": fps, "W": lay.W, "H": lay.H,
+            "clip": True, "canvas": (lay.W * 2, lay.H * 2)}  # room to grow past any edge before it is moved
+    if font:
+        data["font"] = font
+    frames, info = web.html_frames(web.LIB / page, getattr(lay, "theme", {}) or {}, data, len(times), fps, lay.W, lay.H, log, times=times)
+    x0, y0, x1, y1 = info["crop"]
+    cw, ch = data["canvas"]
+    return frames, info, (x0 + x1) / 2 - cw / 2, (y0 + y1) / 2 - ch / 2, fps, t_off, m0
+
+
+def web_frame(lay, frame, t, ax, ay, blur=22):
+    """Put the browser's picture for time t with its anchor at (ax, ay). False = nothing drawn there."""
+    frames, info, ox, oy, fps, t_off, m0 = lay.web
+    k = int(round((t - t_off) * fps)) - m0
+    if not 0 <= k < len(frames):
+        return False
+    draw_web(frame, frames, info, k, ax + ox, ay + oy, blur=blur)
+    return True
 
 
 class TextLayer(Layer):
@@ -130,7 +257,7 @@ class TextLayer(Layer):
 
     def __init__(self, item, theme, words, W, H, style_key):
         st = dict(theme.get(style_key, {}))
-        st.update({k: v for k, v in item.items() if k in ("size", "color", "box", "shadow", "glow", "stroke")})
+        st.update({k: v for k, v in item.items() if k in ("size", "color", "box", "shadow", "shadow_strength", "glow", "stroke")})
         t0, t1 = span(item, words)
         pos = item.get("pos", st.get("pos", "center"))
         x, y = (pos if isinstance(pos, list) else (0.5, POS_Y.get(pos, 0.47)))
@@ -143,7 +270,26 @@ class TextLayer(Layer):
         self.text = item["text"]
         self.mark = item.get("mark", [])
         self.rot = float(item.get("rot", 0))
-        self._build(self.text)
+        # the stretch works on the words in order (any run of spaces is one gap; a typed line break stays a break)
+        self._kwords = self.text.split()
+        self.kword = kashida_word(" ".join(self._kwords), item.get("stretch_word"), self.mark) if "stretch" in self.fx else None
+        self.kmax = max(1, min(int(item.get("kashida", 6)), 20))
+        self.klines = None
+        if self.kword is not None:  # the lines are fixed by the fully stretched look: no jump to a new line mid-move
+            px = int(st.get("size", 90) * unit(W, H))
+            maxw = int(W * st.get("width", 0.62 if landscape(W, H) else 0.84)) - 8  # a little spare for the browser
+            full = kashida_text(" ".join(self._kwords), self.kword, self.kmax).split(" ")
+            i, lines = 0, []
+            for part in self.text.split("\n"):  # each typed line keeps its words, then wrap like the drawing will
+                k = len(part.split())
+                if k:
+                    lines.append(" ".join(full[i:i + k]))
+                    i += k
+            self.klines = [len(x.split()) for x in text.wrap("\n".join(lines), self.font, px, maxw)]
+        self._kcache = {}
+        # built at full stretch first: the guard places it by its widest look
+        self._build(self.text if self.kword is None else self._ktext(self.kmax))
+        self._klabel = None if self.kword is None else self._ktext(self.kmax)
 
     def _build(self, s):
         st, th = self.st, self.theme
@@ -151,7 +297,8 @@ class TextLayer(Layer):
         maxw = int(self.W * st.get("width", 0.62 if landscape(self.W, self.H) else 0.84))
         self.ts = text.render(s, self.font, px, max_w=maxw)
         kw = dict(stroke=st.get("stroke", 0), stroke_color=color_of(th, st.get("stroke_color", "ink")),
-                  shadow=st.get("shadow", 0), glow=st.get("glow", 0), box=resolve_box(th, st.get("box")))
+                  shadow=st.get("shadow", 0), glow=st.get("glow", 0), box=resolve_box(th, st.get("box")),
+                  shadow_strength=st.get("shadow_strength", 0.55))
         self.sp = fx.text_sprite(self.ts, color_of(th, st.get("color")), **kw)
         self.off = self.sp.text_offset
         self.mark_sp = None
@@ -163,7 +310,77 @@ class TextLayer(Layer):
                     y0 = self.ts.baseline[wd.line] - self.ts.line_h
                     m[self.off + max(y0, 0): self.off + y0 + int(self.ts.line_h * 1.35), self.off + wd.x0 - 4: self.off + wd.x1 + 4] = 1
             A = np.pad(self.ts.alpha, self.off) * m
-            self.mark_sp = fx.Sprite.solid(A, color_of(th, self.st.get("mark_color", "accent")))
+            self.mark_sp = fx.Sprite.solid(A, mark_color(th, self.st))
+
+    def web_vars(self) -> dict:
+        st, th = self.st, self.theme
+        return {"st": {k: st[k] for k in ("size", "shadow", "shadow_strength", "glow", "stroke") if k in st},
+                "u": unit(self.W, self.H), "color": color_of(th, st.get("color")), "font": self.font,
+                "maxw": st.get("width", 0.62 if landscape(self.W, self.H) else 0.84),
+                "box": resolve_box(th, st.get("box")), "stroke_color": color_of(th, st.get("stroke_color", "ink")),
+                "mark": list(self.mark), "mark_color": mark_color(th, st),
+                "enter": self.enter, "fx": list(self.fx), "exit": self.exit, "tin": self.tin, "tout": self.tout, "rot": self.rot,
+                **self._metrics()}
+
+    def _metrics(self) -> dict:
+        """The classic drawing's line step and text height, so the browser's box comes out the same size."""
+        try:
+            px = int(self.st.get("size", 90) * unit(self.W, self.H))
+            face = text._ft_face(text.font_path(self.font), px)
+            asc, desc = face.size.ascender / 64, -face.size.descender / 64
+            line_h = int(round(px * 1.25))
+            return {"line_h": line_h, "vextra": asc + desc + 4 + 2 * int(px * 0.30) - line_h}
+        except Exception:
+            return {}
+
+    def label_at(self, t):
+        """The text at time t from the item's start: only differs from `text` while a word stretches."""
+        if self.kword is None:
+            return None
+        s = moves.evaluate(self.t0 + t, self.t0, self.t1, self.enter, self.fx, self.exit, self.tin, self.tout)
+        k = 0.0 if s is None or s.kashida < 0 else s.kashida
+        return self._ktext(int(round(k * self.kmax)))
+
+    def _ktext(self, n):
+        ws = kashida_text(" ".join(self._kwords), self.kword, n).split(" ")
+        if not self.klines:
+            return " ".join(ws)
+        lines, i = [], 0
+        for c in self.klines:
+            lines.append(" ".join(ws[i:i + c]))
+            i += c
+        return "\n".join(lines)
+
+    def web_labels(self, times):
+        if self.kword is None:
+            return None
+        return [self.label_at(x) for x in times]
+
+    def _kashida_to(self, label):
+        if label is None or label == self._klabel:
+            return
+        if self._klabel is not None:
+            self._kcache[self._klabel] = (self.ts, self.sp, self.off, self.mark_sp)
+        if label in self._kcache:
+            self.ts, self.sp, self.off, self.mark_sp = self._kcache[label]
+        else:
+            self._build(label)
+        self._klabel = label
+
+    def use_web(self, fps, log=None, t_off=0.0):
+        """Draw this text with the browser (same style, same move names, finer motion). Python stays the fallback.
+        Frames are drawn at the exact times the video frames fall on (t_off + m / fps), not a grid from t0."""
+        from . import web
+        fp = Path(text.font_path(self.font)).resolve()
+        if fp.parent != web.FONTS.resolve():  # a font of your own: the classic drawing knows it, the page would guess
+            raise ValueError(f"font {fp.name} is not one of montaji's fonts")
+        m0, times = web_times(self.t0, self.t1, fps, t_off)
+        vars_ = self.web_vars()
+        vars_["font"] = fp.stem
+        labels = self.web_labels(times)
+        if labels is not None:
+            vars_["labels"], vars_["ltimes"] = labels, [round(x, 6) for x in times]
+        self.web = web_render(self, "_text.html", vars_, fps, t_off, self.text, fp.stem, log)
 
     def _word_mask(self, p):
         n = len(self.ts.words)
@@ -183,9 +400,16 @@ class TextLayer(Layer):
         return m
 
     def draw(self, frame, t):
+        if getattr(self, "web", None):
+            if not self.visible(t):
+                return
+            web_frame(self, frame, t, self.x * self.W, self.y * self.H, blur=(self.st.get("box") or {}).get("blur", 22))
+            return
         s = self.state(t)
         if s is None or s.alpha <= 0.003:
             return
+        if self.kword is not None and type(self).label_at is TextLayer.label_at:
+            self._kashida_to(self.label_at(t - self.t0))
         sp = self.sp
         if self.mark_sp is not None:
             sp = fx.Sprite(sp.rgb.copy(), sp.a.copy(), sp.glass, sp.glass_blur).over(self.mark_sp)
@@ -224,17 +448,31 @@ class NumberLayer(TextLayer):
             s = s.translate(str.maketrans("0123456789,.", "٠١٢٣٤٥٦٧٨٩٬٫"))
         return f"{self.pre}{s}{self.suf}".strip()
 
+    def label_at(self, t):
+        """The counter text at time t (from the start of the item): one place for both drawings."""
+        p = moves.out_cubic(moves.clamp(t / max(self.count, 0.01)))
+        return self._fmt(self.v0 + (self.v1 - self.v0) * p)
+
+    def web_vars(self) -> dict:
+        v = super().web_vars()
+        v["label0"] = self._fmt(self.v0)
+        return v
+
+    def web_labels(self, times):
+        return [self.label_at(t) for t in times]
+
     def draw(self, frame, t):
+        if getattr(self, "web", None):
+            return TextLayer.draw(self, frame, t)
         if not self.visible(t):
             return
-        p = moves.out_cubic(moves.clamp((t - self.t0) / max(self.count, 0.01)))
-        label = self._fmt(self.v0 + (self.v1 - self.v0) * p)
+        label = self.label_at(t - self.t0)
         if label not in self._cache:
-            self._build(label)
-            self._cache[label] = (self.ts, self.sp, self.off)
-            if len(self._cache) > 400:
+            if len(self._cache) >= 400:
                 self._cache.clear()
-        self.ts, self.sp, self.off = self._cache[label]
+            self._build(label)
+            self._cache[label] = (self.ts, self.sp, self.off, self.mark_sp)
+        self.ts, self.sp, self.off, self.mark_sp = self._cache[label]
         super().draw(frame, t)
 
 
@@ -263,7 +501,28 @@ class ShapeLayer(Layer):
         self.glow = float(item.get("glow", 0))
         self._cache = {}
 
+    def use_web(self, fps, log=None, t_off=0.0):
+        """Draw this shape with the browser: an SVG line that draws itself with a glowing pen tip."""
+        if isinstance(self.target, NumberLayer):  # the counter's size changes while it counts: classic follows it
+            raise ValueError("follows a counter")
+        if self.target is not None:  # its size comes from the text it belongs to
+            self._follow(self.t0, moves.State())
+        path, fill = shapes._load(self.name)
+        vars_ = {"path": path, "fill": fill, "size": self.size, "aspect": self.aspect, "width": self.width,
+                 "color": self.color, "glow": self.glow, "flip": self.flip, "rot": self.rot, "u": unit(self.W, self.H),
+                 "enter": self.enter, "fx": list(self.fx), "exit": self.exit, "tin": self.tin, "tout": self.tout}
+        self.web = web_render(self, "_shape.html", vars_, fps, t_off, log=log)
+
     def draw(self, frame, t):
+        if getattr(self, "web", None):
+            if not self.visible(t):
+                return
+            if self.target is not None:
+                ax, ay = self._follow(t, moves.State())  # the page makes the shape's own motion
+            else:
+                ax, ay = self.x * self.W, self.y * self.H
+            web_frame(self, frame, t, ax, ay)
+            return
         s = self.state(t)
         if s is None or s.alpha <= 0.003:
             return
@@ -594,7 +853,10 @@ class Captions(Layer):
         super().__init__(0, 1e9)
         self.W, self.H, self.st, self.theme = W, H, st, theme
         self.font = st.get("font", theme["fonts"]["caption"])
-        self.y = st.get("y_wide", 0.85) if landscape(W, H) else st.get("y", 0.74)
+        self.y = st.get("y_wide", 0.85) if landscape(W, H) else st.get("y", 0.69)
+        from . import safe
+        if safe.tall(W, H):  # a reel: the lower part belongs to the app's own caption and buttons
+            self.y = min(self.y, 0.70)
         self.mode = st.get("mode", "karaoke")
         self.chunks = self._chunk(words, st.get("max_words", 3), st.get("max_chars", 24))
         self._cache = {}
@@ -646,12 +908,80 @@ class Captions(Layer):
             self._cache.pop(next(iter(self._cache)))
         return self._cache[idx]
 
+    def web_chunk(self, i, fps, t_off=0.0, log=None):
+        """One caption chunk drawn by the browser. Only the frames that change are photographed: the
+        entrance, the start of every word (the colour or pill moving over) and one still per word."""
+        from . import web
+        t0, t1, c = self.chunks[i]
+        st, th = self.st, self.theme
+        m0, times = web_times(t0, t1, fps, t_off)
+        starts = [max(0.0, w["s"] - t0) for w in c]
+        keys = set()
+        for k, x in enumerate(times):
+            if x < 0.16 or any(0 <= x - s0 < 0.14 for s0 in starts):
+                keys.add(k)
+        for s0 in starts:  # the settled look after each change
+            k = next((k for k, x in enumerate(times) if x >= s0 + 0.14), None)
+            if k is not None:
+                keys.add(k)
+        keys = sorted(keys | {0})
+        fp = Path(text.font_path(self.font)).resolve()
+        if fp.parent != web.FONTS.resolve():
+            raise ValueError(f"font {fp.name} is not one of montaji's fonts")
+        px = int(st.get("size", 64) * unit(self.W, self.H))
+        face = text._ft_face(str(fp), px)
+        line_h = int(round(px * 1.25))
+        vars_ = {"st": dict({k: st[k] for k in ("shadow", "shadow_strength", "glow", "stroke") if k in st}, size=st.get("size", 64)),
+                 "u": unit(self.W, self.H), "color": color_of(th, st.get("color")), "font": fp.stem,
+                 "maxw": 0.6 if landscape(self.W, self.H) else 0.82, "box": resolve_box(th, st.get("box")),
+                 "stroke_color": color_of(th, st.get("stroke_color", "ink")), "mark": [],
+                 "enter": "cap", "fx": [], "exit": "none", "tin": 0.14, "tout": 0, "rot": 0,
+                 "line_h": line_h, "vextra": face.size.ascender / 64 - face.size.descender / 64 + 4 + 2 * int(px * 0.30) - line_h,
+                 "cap": {"mode": self.mode, "active": color_of(th, st.get("active", "accent")),
+                         "on_pill": color_of(th, st.get("on_pill", "ink")), "starts": starts}}
+        s_ = " ".join(re.sub(r"[.،,]$", "", w["w"]) for w in c)
+        data = {"text": s_, "vars": vars_, "dur": t1 - t0, "fps": fps, "W": self.W, "H": self.H,
+                "clip": True, "canvas": (self.W * 2, self.H * 2), "font": fp.stem}
+        frames, info = web.html_frames(web.LIB / "_text.html", th, data, len(keys), fps, self.W, self.H, log,
+                                       times=[times[k] for k in keys])
+        x0, y0, x1, y1 = info["crop"]
+        return frames, info, (x0 + x1) / 2 - self.W, (y0 + y1) / 2 - self.H, m0, keys
+
+    def use_web(self, fps, log=None, t_off=0.0, t_end=None, workers=4):
+        """Every caption chunk drawn by the browser (side by side); a chunk that fails stays classic."""
+        from concurrent.futures import ThreadPoolExecutor
+        todo = [i for i, (t0, t1, _) in enumerate(self.chunks) if t1 >= t_off and (t_end is None or t0 <= t_end)
+                and not any(b.visible(t0) and b.visible(t1) for b in self.blockers)]  # a chunk a title hides all along is never seen
+        self.web, self.web_fps, self.web_off = {}, fps, t_off
+
+        def one(i):
+            try:
+                self.web[i] = self.web_chunk(i, fps, t_off, log)
+                return True
+            except Exception as e:
+                print(f"web: caption «{' '.join(w['w'] for w in self.chunks[i][2])}» drawn the classic way "
+                      f"({str(e).splitlines()[-1][:100] if str(e) else type(e).__name__})", file=sys.stderr)
+                return False
+        with ThreadPoolExecutor(max_workers=max(1, min(workers, len(todo) or 1))) as ex:
+            return sum(ex.map(one, todo))
+
+    def _draw_web(self, frame, i, t):
+        import bisect
+        frames, info, ox, oy, m0, keys = self.web[i]
+        m = int(round((t - self.web_off) * self.web_fps)) - m0
+        k = bisect.bisect_right(keys, m) - 1  # the last photographed frame at or before this one
+        if k < 0:
+            return
+        draw_web(frame, frames, info, k, self.W / 2 + ox, self.y * self.H + oy, blur=(self.st.get("box") or {}).get("blur", 22))
+
     def draw(self, frame, t):
         if any(b.visible(t) for b in self.blockers):
             return
         last = len(self.chunks) - 1
         for i, (t0, t1, c) in enumerate(self.chunks):
             if t0 <= t < t1 or (i == last and t == t1):
+                if i in (getattr(self, "web", None) or {}):
+                    return self._draw_web(frame, i, t)
                 base, A, boxes, act = self._sprites(i)
                 sp = base
                 if self.mode in ("karaoke", "pill"):
@@ -688,6 +1018,58 @@ def caption_cfg(plan: dict) -> dict:
     return cap
 
 
+class WebLayer(Layer):
+    """A page drawn by the browser (kind "html") or a Remotion scene (kind "remotion"), frame by frame.
+    The page makes its own motion; enter/exit moves are off unless the plan asks for them."""
+    kind = "web"
+    z = 14
+
+    def __init__(self, item, theme, words, W, H, log=None):
+        from . import web
+        t0, t1 = span(item, words, default_len=3.0)
+        super().__init__(t0, t1, item.get("enter", "none"), item.get("fx", []), item.get("exit", "none"),
+                         item.get("in", 0.3), item.get("out", 0.3))
+        self.W, self.H, self.item = W, H, item
+        self.name = str(item.get("src") or item.get("comp") or item.get("kind"))
+        self.fps = web._cfg["fps"]
+        n = max(1, int(round((t1 - t0) * self.fps)) + 1)
+        if item.get("kind") == "remotion":
+            self.frames, box = web.remotion_frames(item["project"], item["comp"], item.get("props", {}), n, self.fps, W, H, log)
+        else:
+            data = {"text": item.get("text", ""), "vars": item.get("vars", {}), "dur": round(t1 - t0, 3), "fps": self.fps,
+                    "W": W, "H": H, "theme": theme.get("name", "")}
+            self.frames, box = web.html_frames(item["src"], theme, data, n, self.fps, W, H, log)
+        x0, y0, x1, y1 = box["crop"]  # everything the page ever draws (entrance and glass included): what the guard checks
+        self.home = ((x0 + x1) / 2 / W, (y0 + y1) / 2 / H)
+        pos = item.get("pos")
+        self.x, self.y = (pos if isinstance(pos, list) else self.home)
+        self.core_wh = (max(1, x1 - x0), max(1, y1 - y0))
+        self.glass = box.get("glass")
+        self.blur = float(item.get("glass_blur", 22))
+        self.set_scale(float(item.get("scale", 1.0)))
+
+    def set_scale(self, k):
+        """The guard may shrink a page that has no free spot (like it does with text)."""
+        self.k = k
+        self.sp = fx.Sprite.blank(max(1, int(self.core_wh[1] * k)), max(1, int(self.core_wh[0] * k)))  # the settled size: what the guard and the safe-zone check use
+
+    def draw(self, frame, t):
+        s = self.state(t)
+        if s is None or s.alpha <= 0.003:
+            return
+        k = min(len(self.frames) - 1, max(0, int(round((t - self.t0) * self.fps))))
+        f = np.asarray(self.frames[k])
+        a = f[..., 3].astype(np.float32) / 255
+        g = np.asarray(self.glass[k]).astype(np.float32) / 255 if self.glass is not None else None
+        if a.max() <= 0.003 and (g is None or g.max() <= 0.003):
+            return
+        sp = fx.Sprite(f[..., :3][..., ::-1].astype(np.float32) * a[..., None], a, g, self.blur)
+        sc = s.scale * self.k
+        if sc != 1 or s.blur or s.alpha < 1:
+            sp = sp.transformed(scale=sc, blur=s.blur, alpha=s.alpha)  # scales around its own centre = (x, y)
+        fx.place(frame, sp, self.x * self.W + s.dx, self.y * self.H + s.dy)
+
+
 def build(plan: dict, theme: dict, words: list[dict], W: int, H: int):
     layers, cam, explicit = [], [], set()
     for item in plan.get("items", []):
@@ -701,19 +1083,28 @@ def build(plan: dict, theme: dict, words: list[dict], W: int, H: int):
             layers.append(ShapeLayer(item, theme, words, W, H))
         elif k == "image":
             layers.append(ImageLayer(item, theme, words, W, H))
+        elif k in ("html", "remotion"):
+            from . import web
+            try:
+                layers.append(WebLayer(item, theme, words, W, H, log=lambda m: print(m, file=sys.stderr)))
+            except web.Missing as e:  # no browser / no Node here: skip this one, the rest renders
+                print(f"web: skipped «{item.get('src') or item.get('comp')}»: {e}", file=sys.stderr)
         elif k == "screen":
             layers.append(ScreenLayer(item, theme, words, W, H))
         elif k == "broll":
             layers.append(BRollLayer(item, theme, words, W, H))
-        elif k in ("zoom", "push", "flash", "shake"):
-            t0, t1 = span(item, words, default_len=1.2 if k != "push" else 4)
+        elif k in CAM_KINDS:
+            t0, t1 = span(item, words, default_len=CAM_LEN.get(k, 1.2))
             cam.append(dict(item, kind=k, t0=t0, t1=t1))
         else:
             raise ValueError(f"unknown kind: {k}")
         if len(layers) > n_before:
             layers[-1].sfx = item.get("sfx")
-        if "pos" in item and len(layers) > n_before:
-            explicit.add(id(layers[-1]))
+            layers[-1].behind = bool(item.get("behind", False))
+            if layers[-1].behind:
+                explicit.add(id(layers[-1]))  # meant to sit behind the head: the guard leaves it where it is
+        if len(layers) > n_before and ("pos" in item or (k in ("html", "remotion") and item.get("guard") is False)):
+            explicit.add(id(layers[-1]))  # "guard": false keeps a page exactly where it drew itself
     texts = [l for l in layers if isinstance(l, TextLayer)]
     for l in layers:
         if isinstance(l, ShapeLayer) and l.near:
@@ -729,7 +1120,7 @@ def build(plan: dict, theme: dict, words: list[dict], W: int, H: int):
     cap = caption_cfg(plan)
     if cap["show"] != "off":
         c = Captions(words, theme, W, H, cap)
-        hide = cap.get("hide_under", ["title", "note", "number"])
+        hide = cap.get("hide_under", ["title", "note", "number", "web"])
         c.show = cap["show"]
         c.hide_kinds = set(hide) if cap["show"] == "auto" else set()
         c.blockers = [l for l in layers if getattr(l, "kind", "") in c.hide_kinds]
@@ -738,34 +1129,186 @@ def build(plan: dict, theme: dict, words: list[dict], W: int, H: int):
     return layers, cam, explicit
 
 
-def camera(frame: np.ndarray, t: float, cam: list[dict]) -> np.ndarray:
-    """Zoom / push / shake / flash applied to the video frame."""
-    z, dx, dy, flash = 1.0, 0.0, 0.0, 0.0
+CAM_KINDS = ("zoom", "push", "flash", "shake", "snap", "handheld", "kenburns", "whip", "tilt",
+             "rack", "dolly", "parallax", "orbit", "crane")
+DEPTH_CAM = {"rack", "dolly", "parallax", "orbit", "crane"}  # these move the person and the background apart
+CAM_LEN = {"push": 4, "kenburns": 5, "handheld": 4, "whip": 0.45, "snap": 1.2, "tilt": 2.2,
+           "rack": 2.4, "dolly": 2.6, "parallax": 3, "orbit": 3, "crane": 3}
+FALLBACK_CAM = {"dolly": "push", "parallax": "kenburns", "orbit": "kenburns", "crane": "tilt"}  # no cut-out here
+
+
+def _smooth(p):
+    p = moves.clamp(p)
+    return p * p * (3 - 2 * p)
+
+
+def _edge(c, t, tin=0.3, tout=0.3):
+    """0 -> 1 -> 0 at the ends of a camera move, so it never starts or stops with a jump."""
+    d = max(c["t1"] - c["t0"], 0.01)
+    tin, tout = min(tin, d / 2), min(tout, d / 2)
+    return min(_smooth((t - c["t0"]) / max(tin, 1e-3)), _smooth((c["t1"] - t) / max(tout, 1e-3)))
+
+
+def _mat(z, dx, dy, rot, cx, cy):
+    M = cv2.getRotationMatrix2D((cx, cy), rot, z)
+    M[0, 2] += dx
+    M[1, 2] += dy
+    return M.astype(np.float32)
+
+
+def needs_matte(cam: list[dict], t: float) -> bool:
+    return any(c["kind"] in DEPTH_CAM and c["t0"] <= t <= c["t1"] for c in cam)
+
+
+def _person_centre(mask, W, H):
+    m = cv2.moments((mask > 0.5).astype(np.uint8), True)
+    if m["m00"] < W * H * 0.01:
+        return W / 2, H * 0.45
+    return m["m10"] / m["m00"], m["m01"] / m["m00"]
+
+
+def _depth(frame, mask, t, cam):
+    """Person and background moved apart: the background (with the person painted out) gets its own move,
+    then the person is laid back on top. Returns (frame, person mask) or None when no depth move runs."""
+    act = [c for c in cam if c["kind"] in DEPTH_CAM and c["t0"] <= t <= c["t1"]]
+    if not act or mask is None:
+        return None
+    H, W = frame.shape[:2]
+    u = W / 1080
+    bz, bdx, bdy, brot, blur = 1.0, 0.0, 0.0, 0.0, 0.0
+    pz, pdx, pdy, psx = 1.0, 0.0, 0.0, 1.0
+    for c in act:
+        d = max(c["t1"] - c["t0"], 0.01)
+        e = _smooth((t - c["t0"]) / d)
+        k = c["kind"]
+        if k == "rack":  # focus pulls onto the person: the background goes soft, then comes back
+            blur = max(blur, float(c.get("amount", 10)) * u * _edge(c, t, 0.5, 0.45))
+        elif k == "dolly":  # the vertigo shot: the person stays, the room behind stretches
+            bz *= 1 + (float(c.get("zoom", 1.25)) - 1) * e
+            pz *= 1 - 0.02 * e
+        elif k == "parallax":  # a slow slide with depth: the person and the wall move by different amounts
+            a = float(c.get("amount", 0.05)) * W * (-1 if c.get("dir", "left") == "right" else 1)
+            g = _edge(c, t, d * 0.25, d * 0.25)  # eases in and out: no jump at either end
+            bdx += a * (0.5 - e) * 2 * g
+            pdx += -a * 0.35 * (0.5 - e) * 2 * g
+        elif k == "orbit":  # the 360 feel: the room swings past behind the person while the person turns a little
+            sgn = -1 if c.get("dir", "left") == "right" else 1
+            g = _edge(c, t, d * 0.22, d * 0.22)
+            bz *= 1 + 0.32 * float(c.get("amount", 1.0)) * g
+            bdx += sgn * math.cos(math.pi * e) * W * 0.15 * float(c.get("amount", 1.0)) * g
+            sw = math.sin(math.pi * e)
+            psx *= 1 - 0.06 * sw
+            pdx += sgn * 0.02 * W * math.sin(2 * math.pi * e)
+            blur = max(blur, 2.5 * u * sw)
+        elif k == "crane":  # the camera rises (or drops): the background travels further than the person
+            a = float(c.get("amount", 0.07)) * H * (-1 if c.get("dir", "up") == "down" else 1)
+            bdy += a * e
+            pdy += a * 0.3 * e
+            pz *= 1 + 0.02 * e
+    if (bz == 1 and not (bdx or bdy or brot) and blur <= 0.3 and pz == 1 and psx == 1 and not (pdx or pdy)):
+        return None  # at the very ends of a move nothing changes: leave the frame as it is
+    cx, cy = _person_centre(mask, W, H)
+    area = float(mask.mean())
+    blur *= moves.clamp(area / 0.04)  # nobody in the shot: nothing to focus on
+    bz = max(bz, 1 + 2 * max(abs(bdx) / W, abs(bdy) / H) + 0.004)  # never show the frame's edge
+    from .matte import fill_background
+    bg = fill_background(frame, mask)
+    Mb = _mat(bz, bdx, bdy, brot, W / 2, H / 2)
+    if bz != 1 or bdx or bdy:
+        bg = cv2.warpAffine(bg, Mb, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+    if blur > 0.3:
+        bg = cv2.GaussianBlur(bg, (0, 0), blur)
+    person, pm = frame, mask
+    if pz != 1 or pdx or pdy or psx != 1:
+        Mp = np.array([[pz * psx, 0, cx - pz * psx * cx + pdx], [0, pz, cy - pz * cy + pdy]], np.float32)
+        person = cv2.warpAffine(frame, Mp, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+        pm = cv2.warpAffine(mask, Mp, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    a = pm[..., None]
+    out = person.astype(np.float32) * a + bg.astype(np.float32) * (1 - a)
+    return np.clip(out, 0, 255).astype(np.uint8), pm
+
+
+def camera_m(frame: np.ndarray, t: float, cam: list[dict], mask: np.ndarray | None = None):
+    """The camera at time t: the depth moves first (they need the person mask), then the moves of the whole
+    picture (zoom, push, shake, snap, handheld, ken burns, whip, tilt), then the flash.
+    Returns (frame, mask) with the mask moved the same way (None when no mask was given)."""
+    got = _depth(frame, mask, t, cam)
+    if got is not None:
+        frame, mask = got
+    H, W = frame.shape[:2]
+    u = W / 1080
+    z, dx, dy, rot, flash, whip, roll = 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    sx = sy = 0.0  # the shake: small, may show a sliver of mirrored edge as before
     for c in cam:
         if not (c["t0"] <= t <= c["t1"]):
             continue
         k = c["kind"]
+        d = max(c["t1"] - c["t0"], 0.01)
         if k == "zoom":
             amt = float(c.get("zoom", 1.15)) - 1
             a = moves.out_cubic(moves.clamp((t - c["t0"]) / 0.22))
             b = 1 - moves.clamp((t - (c["t1"] - 0.3)) / 0.3) if c.get("ease_out", True) else 1
             z *= 1 + amt * min(a, b)
+        elif k == "snap":  # a hard punch-in that holds, then snaps back
+            amt = float(c.get("zoom", 1.3)) - 1
+            a = moves.out_cubic(moves.clamp((t - c["t0"]) / 0.07))
+            b = 1 - moves.clamp((t - (c["t1"] - 0.07)) / 0.07) if c.get("ease_out", True) else 1
+            z *= 1 + amt * min(a, b)
         elif k == "push":
             amt = float(c.get("zoom", 1.08)) - 1
-            z *= 1 + amt * (t - c["t0"]) / max(c["t1"] - c["t0"], 0.01)
+            z *= 1 + amt * (t - c["t0"]) / d
+        elif k == "kenburns":  # slow zoom with a slow drift sideways
+            e = _smooth((t - c["t0"]) / d)
+            z *= 1 + (float(c.get("zoom", 1.12)) - 1) * e
+            dx += float(c.get("amount", 0.03)) * W * e * (-1 if c.get("dir", "left") == "right" else 1)
+        elif k == "handheld":  # a gentle hand-held sway (slow, uneven, never a shake)
+            amp = float(c.get("amount", 9)) * u * _edge(c, t, 0.5, 0.5)
+            dx += amp * (math.sin(t * 1.7) + 0.5 * math.sin(t * 3.1 + 1.3))
+            dy += amp * 0.8 * (math.sin(t * 1.3 + 0.7) + 0.4 * math.sin(t * 2.7))
+            rot += 0.25 * amp / max(u, 1e-3) / 9 * math.sin(t * 1.1 + 0.4)
+            z *= 1 + 0.03 * _edge(c, t, 0.5, 0.5)
+        elif k == "whip":  # a fast pan that runs a full frame width past and lands back on the shot, motion-blurred
+            p = moves.clamp((t - c["t0"]) / d)
+            sgn = -1 if c.get("dir", "left") == "right" else 1
+            roll += sgn * W * _smooth(p)
+            whip = max(whip, 6 * p * (1 - p) * W / d / 60 * 1.6 + 24 * u * math.sin(math.pi * p))  # px per frame
+        elif k == "tilt":  # the camera tilts down onto the shot (or up with "dir": "up")
+            amt = float(c.get("amount", 0.1))
+            e = moves.out_cubic(moves.clamp((t - c["t0"]) / d))
+            z *= 1 + amt * (1 - e)
+            dy += (1 if c.get("dir", "down") == "down" else -1) * H * amt * 0.5 * (1 - e)
         elif k == "shake":
-            k_ = 1 - (t - c["t0"]) / max(c["t1"] - c["t0"], 0.01)
+            k_ = 1 - (t - c["t0"]) / d
             amp = float(c.get("amount", 14)) * k_
-            dx += amp * math.sin(t * 83)
-            dy += amp * math.cos(t * 61)
+            sx += amp * math.sin(t * 83)
+            sy += amp * math.cos(t * 61)
         elif k == "flash":
-            p = (t - c["t0"]) / max(c["t1"] - c["t0"], 0.01)
+            p = (t - c["t0"]) / d
             flash = max(flash, (1 - p) ** 2 * float(c.get("amount", 0.8)))
-    if z != 1.0 or dx or dy:
-        H, W = frame.shape[:2]
-        fy = float(next((c.get("focus_y", 0.4) for c in cam if c["t0"] <= t <= c["t1"]), 0.4))
-        M = np.array([[z, 0, (1 - z) * W / 2 + dx], [0, z, (1 - z) * H * fy + dy]], np.float32)
+    if dx or dy or rot:  # zoom in enough that a move never shows the frame's edge
+        z = max(z, 1 + 2 * max(abs(dx) / W, abs(dy) / H) + abs(math.radians(rot)) * (W + H) / min(W, H) * 0.5 + 0.004)
+    dx, dy = dx + sx, dy + sy
+    if z != 1.0 or dx or dy or rot:
+        fy = float(next((c.get("focus_y", 0.4) for c in cam if c["t0"] <= t <= c["t1"] and "focus_y" in c), 0.4))
+        M = _mat(z, dx, dy, rot, W / 2, H * fy)
         frame = cv2.warpAffine(frame, M, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+        if mask is not None:
+            mask = cv2.warpAffine(mask, M, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    if roll:
+        r = int(round(roll)) % W
+        frame = np.roll(frame, r, axis=1)
+        if mask is not None:
+            mask = np.roll(mask, r, axis=1)
+    if whip > 1.5:
+        kx = int(min(whip, W * 0.25)) | 1
+        frame = cv2.blur(frame, (kx, 1))
+        if mask is not None:
+            mask = cv2.blur(mask, (kx, 1))
     if flash > 0.002:
         frame = (frame.astype(np.float32) * (1 - flash) + 255 * flash).astype(np.uint8)
-    return frame
+    return frame, mask
+
+
+def camera(frame: np.ndarray, t: float, cam: list[dict]) -> np.ndarray:
+    """The camera without a person mask (depth moves are skipped)."""
+    return camera_m(frame, t, cam)[0]

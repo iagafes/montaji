@@ -1,0 +1,20 @@
+<!-- kinetic-words: كلمات كبيرة تنضرب وحدة وحدة مع ضبابية حركة، وكلمة مهمة بلون الثيم وخط تحتها. vars: y، hi (الكلمة المهمة) -->
+<!doctype html><html dir="rtl"><head></head><body>
+<style>
+#k{position:absolute;left:50%;transform:translate(-50%,-50%);width:max-content;max-width:calc(var(--W)*.86);text-align:center;font-family:var(--font-title);
+ font-size:calc(124px*var(--u));line-height:1.15;color:#fff;text-shadow:0 calc(6px*var(--u)) calc(22px*var(--u)) rgba(0,0,0,.45)}
+.w{display:inline-block;margin:0 .12em;position:relative}.hi{color:var(--accent)}
+.hi i{position:absolute;right:0;bottom:-.06em;height:.11em;width:100%;background:var(--accent);border-radius:1em;transform-origin:right}
+</style>
+<div id="k"></div>
+<script>
+const M=window.MONTAJI,k=document.getElementById('k');k.style.top=((M.vars.y??0.22)*100)+'%';
+const words=(M.text||'').split(/\s+/).filter(Boolean),hi=String(M.vars.hi||words[words.length-1]||'');
+words.forEach(w=>{const e=document.createElement('span');e.className='w'+(w===hi?' hi':'');e.textContent=w;if(w===hi)e.appendChild(document.createElement('i'));k.appendChild(e)});
+const W=[...k.querySelectorAll('.w')],bar=k.querySelector('.hi i');const cl=x=>Math.max(0,Math.min(1,x));
+const back=p=>1+2.2*Math.pow(p-1,3)+1.2*Math.pow(p-1,2);
+window.seek=t=>{const D=M.dur,o=cl((D-t)/.3);
+ W.forEach((w,i)=>{const p=cl((t-i*.12)/.28);const s=1.45-.45*back(p);w.style.opacity=cl(p*3)*o;
+  w.style.transform=`scale(${s}) translateY(${(1-p)*-30}px)`;w.style.filter=`blur(${(1-p)*10}px)`});
+ if(bar)bar.style.transform=`scaleX(${cl((t-W.length*.12-.1)/.35)})`;};
+</script></body></html>

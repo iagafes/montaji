@@ -22,11 +22,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse, unquote
 
-from . import gallery, profile
+from . import gallery, layers as L, profile
 from .media import CACHE
 
 ROOT = Path(__file__).resolve().parent.parent
-CAMERA = {"zoom", "shake", "flash", "push"}
+CAMERA = set(L.CAM_KINDS)
 SAFE = re.compile(r"^[\w\-.]+$")
 
 
@@ -130,7 +130,7 @@ class Session:
         if ready:
             for sec, name, desc, clip in self.cards:
                 group = {"enter": "enter", "fx": "fx", "exit": "exit", "shape": "shape", "transition": "transition"}.get(sec)
-                if sec == "kind" and name in CAMERA:
+                if sec == "kind" and (name in CAMERA or name == "behind"):
                     group = "camera"
                 if group:
                     cards.append({"group": group, "name": name, "desc": desc, "clip": f"{d['theme']}/clips/{clip}"})
@@ -152,7 +152,7 @@ class Session:
     def act(self, name, a):
         d = profile.load()
         if name == "set":
-            for k in ("format", "captions", "caption_style", "motion", "broll"):
+            for k in ("format", "captions", "caption_style", "motion", "broll", "live", "review_page", "safe_zone", "renderer"):
                 if k in a:
                     profile.set_value(k, a[k], done=False)
                     _say(f"{k} = {a[k]}")
@@ -401,6 +401,13 @@ input[type=range]{width:260px;accent-color:var(--acc)}
 <div class="tabs"><button class="tab on" data-t="base">الأساس</button><button class="tab" data-t="style">الستايل والحركات</button><button class="tab" data-t="fx">صفحة التأثيرات</button></div></header>
 <main>
 <section id="base" class="on">
+ <h2>خذ ستايلك جاهز</h2><p class="sub">أسرع طريقة: مونتاجي ياخذ ألوانك وستايلك من فيديو لك أو من شعارك. هذي اختيارية، وإذا تركتها تقدر تختار بعدين، أو تختار من الألوان والثيمات في تبويب «الستايل والحركات».</p>
+ <div class="card"><b>من فيديو سابق أو رابط قناتك</b><p class="sub">رابط قناتك في يوتيوب أو تيك توك، أو فيديو عاجبك ستايله، أو فيديو قديم لك (مسار ملف على جهازك).
+  يحلل الألوان وسرعة القص وكمية النص ومكانه، ويقترح عليك ستايل. ما ينسخ تصميم أحد. إنستقرام أحياناً يطلب تسجيل دخول.</p>
+  <div class="row"><input type="text" id="src" placeholder="https://www.youtube.com/@channel   أو   /Users/me/video.mp4"><button class="btn" id="analyze">حلّل</button></div>
+  <div id="found"></div></div>
+ <div class="card"><b>أو ارفع شعارك من جهازك</b><p class="sub">ارفع الشعار ويطلع الألوان منه.</p>
+  <div class="row" style="align-items:center"><input type="file" id="logo" accept="image/png,image/jpeg,image/webp"><button class="btn" id="uselogo">اعتمد الشعار</button></div></div>
  <h2>الشكل الأساسي</h2><p class="sub">مونتاجي يمشي عليه كل مرة بدون ما يسألك. وإذا تبي غيره لفيديو معيّن، قوله بالكلام: «سوّه يوتيوب».</p>
  <div class="row" id="formats"></div>
  <div class="note">مونتاجي يسوي بعد:
@@ -415,23 +422,22 @@ input[type=range]{width:260px;accent-color:var(--acc)}
  <h2>المؤثرات الصوتية</h2><p class="sub">مستوى أصوات الحركات (هبّة، نقرة، ضربة…). صوتك أنت ما يتأثر.</p>
  <div class="card"><label class="tg"><input type="checkbox" id="sfxauto"> حسب باقة الحركات</label>
  <div class="row" style="align-items:center;margin-top:8px"><input type="range" id="sfx" min="0" max="100" step="5"><b id="sfxv"></b></div></div>
+ <h2>التايم لاين الحي وصفحة المراجعة</h2><p class="sub">التايم لاين: تشوف المونتاج وهو يتغيّر على خط زمني. وقت ما مونتاجي يشتغل تشوف بس، ولما يخلص تقدر تحرّك العناصر وتحذفها وترجّع المقصوص.</p>
+ <div class="card"><div class="row" style="align-items:center;gap:10px"><b>التايم لاين الحي</b><select id="live"><option value="ask">اسألني قبل ما تفتحه</option><option value="auto">افتحه لحاله مع كل فيديو</option><option value="never">لا تعرضه</option></select></div>
+ <div class="row" style="align-items:center;gap:10px;margin-top:10px"><b>رسم العناوين والأشكال والكابشن</b><select id="renderer"><option value="auto">بالمتصفح لو موجود (أنعم وأوضح)</option><option value="web">بالمتصفح دائماً</option><option value="classic">الطريقة الكلاسيكية (أسرع)</option></select></div>
+ <div class="row" style="align-items:center;gap:10px;margin-top:10px"><b>صفحة المراجعة بعد نسخة المراجعة</b><select id="review_page"><option value="ask">اسألني</option><option value="auto">افتحها لحالها</option><option value="never">لا تعرضها</option></select></div>
+ <label class="tg" style="margin-top:10px"><input type="checkbox" id="safezone"> المنطقة الآمنة: أبعد العناوين والكابشن عن أزرار انستقرام وتيك توك (للريل الطولي)</label></div>
  <h2>لقطات B-roll</h2>
  <div class="card"><label class="tg"><input type="checkbox" id="broll"> بعد ما يقص السكتات، يسألني إذا عندي لقطات B-roll ويحطها على الكلام المناسب</label></div>
 </section>
 
 <section id="style">
  <h2>ألوانك الحالية</h2><div class="card" id="cur"></div>
- <h2>اختر ستايلك</h2><p class="sub">أي طريقة من هذي. وبعدها كل المعاينات تتحدّث بألوانك.</p>
- <div class="card"><b>1. ألوانك</b><p class="sub">اللون الأول الأساسي، والثاني للكلمة اللي تنقال في الكابشن.</p>
+ <h2>اختر ستايلك</h2><p class="sub">ما أخذت ستايلك من فيديو أو شعار في أول صفحة «الأساس»؟ اختر ألوانك هنا أو ثيم جاهز. بعد أي اختيار، كل المعاينات تتحدّث بألوانك.</p>
+ <div class="card"><b>1. اختر ألوانك بنفسك</b><p class="sub">اللون الأول الأساسي، والثاني للكلمة اللي تنقال في الكابشن.</p>
   <div class="row" style="align-items:center"><input type="color" id="c1" value="#FF6B4A"><input type="color" id="c2" value="#5CE1E6">
   <label class="tg"><input type="checkbox" id="light"> خلفيات فاتحة</label><button class="btn" id="usecolors">اعتمد الألوان</button></div></div>
- <div class="card"><b>2. شعارك</b><p class="sub">ارفع الشعار ويطلع الألوان منه.</p>
-  <div class="row" style="align-items:center"><input type="file" id="logo" accept="image/png,image/jpeg,image/webp"><button class="btn" id="uselogo">اعتمد الشعار</button></div></div>
- <div class="card"><b>3. من رابط أو فيديو</b><p class="sub">رابط قناتك في يوتيوب أو تيك توك، أو فيديو عاجبك ستايله، أو فيديو قديم لك (مسار ملف على جهازك).
-  يحلل الألوان وسرعة القص وكمية النص ومكانه، ويقترح عليك ستايل. ما ينسخ تصميم أحد. إنستقرام أحياناً يطلب تسجيل دخول.</p>
-  <div class="row"><input type="text" id="src" placeholder="https://www.youtube.com/@channel   أو   /Users/me/video.mp4"><button class="btn" id="analyze">حلّل</button></div>
-  <div id="found"></div></div>
- <div class="card"><b>4. ثيم جاهز</b><div class="themes" id="themes" style="margin-top:10px"></div></div>
+ <div class="card"><b>2. ثيم جاهز</b><div class="themes" id="themes" style="margin-top:10px"></div></div>
  <h2>طريقة الحركات</h2><p class="sub">كيف تدخل العناوين وتطلع، وقوة الأصوات. تقدر بعدها تختار حركات معيّنة من صفحة التأثيرات.</p>
  <div class="packs" id="packs"></div>
 </section>
@@ -444,7 +450,7 @@ input[type=range]{width:260px;accent-color:var(--acc)}
 <div class="dock"><div class="in"><span id="status"></span><div class="bar" id="bar" hidden><i></i></div><button class="btn" id="done">خلصت ✓</button></div></div>
 <script>
 const K="__KEY__";let S=null,poll=null;const OFF=new Set();const $=id=>document.getElementById(id);
-const FORMATS=[["reel","ريل عمودي","انستقرام، تيك توك، شورتس",[54,96]],["youtube","يوتيوب عريض","فيديو يوتيوب كامل",[120,68]],["square","مربع","منشور، لينكدإن",[84,84]]];
+const FORMATS=[["reel","ريل عمودي","انستقرام، تيك توك، شورتس",[54,96]],["youtube","يوتيوب عريض","فيديو يوتيوب كامل",[120,68]]];
 const CAPS=[["auto","يختفي إذا طلع عنوان","الأساسي، والأنظف",1,1],["always","مع العناوين طول الوقت","للي يتابعون بدون صوت",1,0],["off","بدون كابشن","عناوين ورسومات بس",0,1]];
 const GROUPS=[["enter","دخول النص"],["fx","تأثير وهو ظاهر"],["exit","خروج النص"],["shape","الأشكال"],["camera","حركات الكاميرا"],["transition","انتقالات لقطات B-roll"]];
 async function api(p,d){
@@ -460,7 +466,7 @@ function draw(full){
   $("capstyles").innerHTML=Object.entries(S.caption_styles).map(([k,c])=>`<button class="opt ${P.caption_style===k?"on":""}" data-cs="${k}">${c.img?`<img src="/m/${c.img}?k=${K}" style="width:100%;aspect-ratio:1;border-radius:10px;object-fit:cover">`:`<div class="frame" style="width:100%;aspect-ratio:1"></div>`}<b>${c.label}</b><span>${esc(c.about)}</span></button>`).join("");
   $("sfxauto").checked=P.sfx===null;$("sfx").disabled=P.sfx===null;
   const v=P.sfx===null?(({calm:.25,lively:.45,bold:.6,minimal:0})[P.motion]):P.sfx;$("sfx").value=Math.round(v*100);$("sfxv").textContent=v?Math.round(v*100)+"%":"بدون";
-  $("broll").checked=P.broll!=="never";
+  $("broll").checked=P.broll!=="never";$("live").value=P.live||"ask";$("review_page").value=P.review_page||"ask";$("renderer").value=P.renderer||"auto";$("safezone").checked=(P.safe_zone||"on")!=="off";
   $("cur").innerHTML=`${sw(S.theme.colors)} <b style="margin-right:8px">${esc(S.theme.label)}</b>`+(P.style&&P.style.notes?`<p class="sub" style="margin:8px 0 0">${esc(P.style.notes)}</p>`:"");
   $("themes").innerHTML=S.themes.map(t=>`<button class="opt ${P.theme===t.name?"on":""}" data-th="${esc(t.name)}">${sw(t.colors)}<b>${esc(t.label)}</b><span>${esc(t.about||"")}${t.mine?" · من صنعك":""}</span></button>`).join("");
   if(full){
@@ -502,6 +508,7 @@ document.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)r
 $("sfxauto").onchange=e=>api("set",{sfx:e.target.checked?null:Number($("sfx").value)/100});
 $("sfx").onchange=e=>api("set",{sfx:Number(e.target.value)/100});
 $("broll").onchange=e=>api("set",{broll:e.target.checked?"ask":"never"});
+$("live").onchange=e=>api("set",{live:e.target.value});$("review_page").onchange=e=>api("set",{review_page:e.target.value});$("renderer").onchange=e=>api("set",{renderer:e.target.value});$("safezone").onchange=e=>api("set",{safe_zone:e.target.checked?"on":"off"});
 $("usecolors").onclick=()=>api("colors",{colors:[$("c1").value,$("c2").value],light:$("light").checked});
 $("uselogo").onclick=()=>{const f=$("logo").files[0];if(!f){$("status").textContent="⚠ اختر صورة أول";return}
   const r=new FileReader();r.onload=()=>api("logo",{data:r.result,light:$("light").checked});r.readAsDataURL(f)};

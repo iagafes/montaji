@@ -1,0 +1,91 @@
+{
+ "name": "neon",
+ "label": "نيون",
+ "about": "داكن مع وردي نيون وتركوازي متوهج، للتقنية والألعاب والسهرات",
+ "fonts": {
+  "title": "Tajawal-Black",
+  "body": "IBMPlexSansArabic-Bold",
+  "caption": "Tajawal-ExtraBold"
+ },
+ "colors": {
+  "text": "#FFFFFF",
+  "accent": "#FF2E88",
+  "accent2": "#00E5FF",
+  "ink": "#07070F",
+  "panel": "#07070F"
+ },
+ "title": {
+  "size": 112,
+  "glow": 5,
+  "shadow": 0,
+  "color": "#FFFFFF",
+  "box": null,
+  "enter": "focus",
+  "fx": [
+   "shine"
+  ],
+  "exit": "blur",
+  "pos": "top"
+ },
+ "tag": {
+  "size": 54,
+  "color": "#07070F",
+  "box": {
+   "kind": "solid",
+   "color": "accent2",
+   "opacity": 1,
+   "pad": 20
+  },
+  "enter": "slide",
+  "exit": "fade",
+  "pos": "upper"
+ },
+ "note": {
+  "size": 60,
+  "glow": 16,
+  "box": {
+   "kind": "glass",
+   "color": "#07070F",
+   "opacity": 0.5,
+   "pad": 30
+  },
+  "enter": "rise",
+  "exit": "sink",
+  "pos": "center"
+ },
+ "number": {
+  "size": 180,
+  "color": "accent",
+  "glow": 12,
+  "enter": "pop",
+  "fx": [
+   "pulse"
+  ],
+  "exit": "fade",
+  "pos": "center"
+ },
+ "shape": {
+  "color": "accent",
+  "width": 12,
+  "enter": "draw",
+  "exit": "fade"
+ },
+ "caption": {
+  "size": 66,
+  "color": "#FFFFFF",
+  "active": "accent2",
+  "box": {
+   "kind": "solid",
+   "color": "#07070F",
+   "opacity": 0.55,
+   "pad": 16
+  },
+  "shadow": 0,
+  "max_words": 3,
+  "y": 0.7,
+  "mode": "karaoke"
+ },
+ "video": {
+  "grade": "eq=contrast=1.1:saturation=1.12"
+ }
+}

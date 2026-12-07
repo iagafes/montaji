@@ -36,10 +36,33 @@ def _backdrop(theme: dict) -> np.ndarray:
     return np.clip(base, 0, 255).astype(np.uint8)
 
 
-def _clip(items: list[dict], theme: dict, out: Path, dur=2.2, vol=0.8):
+def _figure(bg: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """A plain drawn bust (head and shoulders) on the backdrop and its mask: the stand-in person for the cards
+    of the moves that need one (behind the person, the depth camera moves). No photo of anyone."""
+    m = np.zeros((S, S), np.uint8)
+    cv2.ellipse(m, (S // 2, int(S * 0.42)), (int(S * 0.12), int(S * 0.155)), 0, 0, 360, 255, -1)
+    cv2.rectangle(m, (int(S * 0.45), int(S * 0.52)), (int(S * 0.55), int(S * 0.64)), 255, -1)
+    cv2.ellipse(m, (S // 2, int(S * 1.0)), (int(S * 0.36), int(S * 0.38)), 0, 180, 360, 255, -1)
+    mask = cv2.GaussianBlur(m, (0, 0), 2.5).astype(np.float32) / 255
+    yy = np.linspace(0, 1, S, dtype=np.float32)[:, None, None]
+    body = np.where(yy < 0.6, np.array([214, 170, 140], np.float32), np.array([58, 66, 84], np.float32))
+    body = body * (1.08 - 0.25 * yy)
+    img = bg.astype(np.float32) * (1 - mask[..., None]) + np.broadcast_to(body, (S, S, 3)) * mask[..., None]
+    return np.clip(img, 0, 255).astype(np.uint8), mask
+
+
+def _clip(items: list[dict], theme: dict, out: Path, dur=2.2, vol=0.8, web_text=False):
     from . import sfx
     bg = _backdrop(theme)
+    person = None
+    if any(it.get("behind") or it.get("kind") in L.DEPTH_CAM for it in items):
+        bg, person = _figure(bg)
     lay, cam, _ = L.build({"items": items, "captions": {"on": False}}, theme, [], S, int(S * 1.0))
+    if web_text:  # `try` shows the title the way the video will draw it (browser when the profile says so)
+        from . import web
+        from .render import web_text as draw_web_text
+        web.configure(None, FPS)
+        draw_web_text(lay, {}, FPS)
     wav = out.with_suffix(".wav")
     sfx.write_wav(wav, sfx.mix(sfx.auto_events(lay, cam), dur, vol))
     p = subprocess.Popen(["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{S}x{S}",
@@ -48,13 +71,23 @@ def _clip(items: list[dict], theme: dict, out: Path, dur=2.2, vol=0.8):
                           "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-shortest", str(out)], stdin=subprocess.PIPE)
     for n in range(int(dur * FPS)):
         t = n / FPS
-        f = L.camera(bg.copy(), t, cam) if cam else bg.copy()
+        f, mask = L.camera_m(bg.copy(), t, cam, person) if cam else (bg.copy(), person)
+        back = [l for l in lay if l.behind] if mask is not None else []
+        if back:
+            from .render import _over_person
+            keep = f.copy()
+            for l in back:
+                l.draw(f, t)
+            f = _over_person(f, keep, mask)
         for l in lay:
-            l.draw(f, t)
+            if l not in back:
+                l.draw(f, t)
         p.stdin.write(f.tobytes())
     p.stdin.close()
-    p.wait()
+    rc = p.wait()
     wav.unlink(missing_ok=True)
+    if rc != 0:
+        raise RuntimeError("ffmpeg could not write the preview clip")
 
 
 def _title(**kw):
@@ -93,6 +126,17 @@ def entries() -> list[tuple[str, str, str, list[dict]]]:
         ("kind", "shake", "اهتزاز الكاميرا", [_title(text="هزّة", enter="none", **{"in": 0.01}), {"kind": "shake", "at": 0.4, "for": 0.7, "amount": 16}]),
         ("kind", "flash", "وميض", [_title(text="فلاش", enter="none", **{"in": 0.01}), {"kind": "flash", "at": 0.5, "for": 0.35}]),
         ("kind", "push", "تقريب بطيء", [_title(text="تقريب", enter="none", **{"in": 0.01}), {"kind": "push", "at": 0.1, "for": 2.0, "zoom": 1.12, "focus_y": 0.5}]),
+        ("kind", "snap", "تقريب خاطف يثبت ويرجع", [_title(text="خاطف", enter="none", **{"in": 0.01}), {"kind": "snap", "at": 0.4, "for": 1.2, "focus_y": 0.5}]),
+        ("kind", "handheld", "كاميرا باليد (تمايل خفيف)", [_title(text="باليد", enter="none", **{"in": 0.01}), {"kind": "handheld", "at": 0.05, "for": 2.1, "amount": 14}]),
+        ("kind", "kenburns", "تقريب بطيء مع انزلاق", [_title(text="كين بيرنز", enter="none", **{"in": 0.01}), {"kind": "kenburns", "at": 0.05, "for": 2.1, "zoom": 1.18}]),
+        ("kind", "whip", "التفاف سريع (ويب)", [_title(text="ويب", enter="none", **{"in": 0.01}), {"kind": "whip", "at": 0.7, "for": 0.5}]),
+        ("kind", "tilt", "الكاميرا تنزل على اللقطة", [_title(text="تيلت", enter="none", **{"in": 0.01}), {"kind": "tilt", "at": 0.1, "for": 1.6, "amount": 0.14}]),
+        ("kind", "behind", "النص خلف الشخص", [_title(text="خلف الرأس", pos=[0.5, 0.36], size=150, enter="pop", behind=True)]),
+        ("kind", "rack", "الخلفية تتضبب والشخص واضح", [{"kind": "rack", "at": 0.1, "for": 2.0, "amount": 12}]),
+        ("kind", "dolly", "دولي زوم: الخلفية تتمدد والشخص ثابت", [{"kind": "dolly", "at": 0.1, "for": 2.0, "zoom": 1.35}]),
+        ("kind", "parallax", "عمق: الشخص والخلفية يتحركون بفرق", [{"kind": "parallax", "at": 0.05, "for": 2.1, "amount": 0.08}]),
+        ("kind", "orbit", "دوران حول الشخص (إحساس 360)", [{"kind": "orbit", "at": 0.05, "for": 2.1}]),
+        ("kind", "crane", "الكاميرا ترتفع (كرين)", [{"kind": "crane", "at": 0.05, "for": 2.1, "amount": 0.1}]),
     ]
     sample = _broll_sample()
     for n in L.BRollLayer.TRANS:
@@ -247,9 +291,16 @@ def build(theme_name="midnight", force=False) -> Path:
     return page
 
 
-def try_combo(theme_name: str, text: str, enter: str, fx_: list[str], exit_: str, out: Path) -> Path:
+def try_combo(theme_name: str, text: str, enter: str, fx_: list[str], exit_: str, out: Path, web: str | None = None, vars_: dict | None = None) -> Path:
     theme = load_theme(theme_name)
-    _clip([_title(text=text, enter=enter, fx=fx_, exit=exit_, size=120, **{"for": 2.6, "in": 0.6, "out": 0.5})], theme, out, dur=3.0)
+    if web:  # a browser move from web/ (or your own .html)
+        from . import web as webmod
+        webmod.configure(None, FPS)
+        if not webmod.find_chrome():
+            raise webmod.Missing("Chrome / Edge / Chromium not found (set CHROME_PATH)")
+        _clip([{"kind": "html", "src": web, "text": text, "vars": vars_ or {}, "at": 0.0, "for": 3.0, "guard": False}], theme, out, dur=3.0)
+        return out
+    _clip([_title(text=text, enter=enter, fx=fx_, exit=exit_, size=120, **{"for": 2.6, "in": 0.6, "out": 0.5})], theme, out, dur=3.0, web_text=True)
     return out
 
 
@@ -300,6 +351,7 @@ const st={{enter:"pop",fx:[],exit:"fade",shape:null,kind:"title"}};
 const $=id=>document.getElementById(id);
 function line(){{
   if(st.shape) return JSON.stringify({{kind:"shape",shape:st.shape,on:"<كلمة>",enter:st.enter==="pop"?"draw":st.enter,fx:st.fx,exit:st.exit}});
+  if(st.kind==="number") return JSON.stringify({{kind:"number",from:0,to:1299,suffix:" ريال",on:"<كلمة>",enter:st.enter,fx:st.fx,exit:st.exit}});
   return JSON.stringify({{kind:st.kind,text:"<النص>",on:"<كلمة>",enter:st.enter,fx:st.fx,exit:st.exit}});
 }}
 function paint(){{
@@ -317,7 +369,7 @@ document.querySelectorAll(".card").forEach(c=>c.addEventListener("click",()=>{{
   else if(["title","tag","note","number"].includes(n)){{st.kind=n;st.shape=null;}}
   paint();}}));
 const io=new IntersectionObserver(es=>es.forEach(e=>e.isIntersecting?e.target.play().catch(()=>{{}}):e.target.pause()),{{rootMargin:"120px"}});
-document.querySelectorAll("video").forEach(v=>io.observe(v));
+document.querySelectorAll("video").forEach(v=>io.observe(v));$("snd")&&$("snd").addEventListener("change",()=>{{if(!$("snd").checked)document.querySelectorAll("video").forEach(v=>v.muted=true);}});
 function copy(t,msg){{navigator.clipboard.writeText(t).then(()=>{{$("toast").textContent=msg;setTimeout(()=>$("toast").textContent="",1600)}})}}
 $("copy").onclick=()=>copy(line(),"انسخ ✓ — الصقه في الخطة");
 $("copytry").onclick=()=>copy(`montaji try "مونتاجي" --enter ${{st.enter}} ${{st.fx.map(f=>"--fx "+f).join(" ")}} --exit ${{st.exit}}`.replace(/  +/g," "),"انسخ ✓ — قول للمساعد يشغّله");
