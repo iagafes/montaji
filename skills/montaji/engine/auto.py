@@ -291,7 +291,7 @@ def run(work: Path, replace=False, log=print) -> list[str]:
     from . import profile
     work = Path(work)
     plan_p = work / "plan.json"
-    plan = json.loads(plan_p.read_text(encoding="utf-8"))
+    plan = json.loads(plan_p.read_text(encoding="utf-8")) if plan_p.exists() else {}
     if plan.get("items") and not replace:
         raise SystemExit("auto: the plan already has elements. Use --replace to start them over from the transcript.")
     words = json.loads((work / "words.json").read_text(encoding="utf-8"))
