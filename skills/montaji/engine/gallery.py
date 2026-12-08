@@ -55,8 +55,10 @@ def _clip(items: list[dict], theme: dict, out: Path, dur=2.2, vol=0.8, web_text=
     from . import sfx
     bg = _backdrop(theme)
     person = None
-    if any(it.get("behind") or it.get("kind") in L.DEPTH_CAM for it in items):
+    if any(it.get("behind") or it.get("kind") in L.DEPTH_CAM or it.get("kind") == "person" for it in items):
         bg, person = _figure(bg)
+    from . import person as person_fx
+    pfx = person_fx.build({"items": items}, [], theme, S, S, None, FPS, log=lambda m: None)
     lay, cam, _ = L.build({"items": items, "captions": {"on": False}}, theme, [], S, int(S * 1.0))
     if web_text:  # `try` shows the title the way the video will draw it (browser when the profile says so)
         from . import web
@@ -79,6 +81,8 @@ def _clip(items: list[dict], theme: dict, out: Path, dur=2.2, vol=0.8, web_text=
             for l in back:
                 l.draw(f, t)
             f = _over_person(f, keep, mask)
+        if pfx and mask is not None:
+            f = person_fx.apply_all(pfx, f, mask, t)
         for l in lay:
             if l not in back:
                 l.draw(f, t)
@@ -105,7 +109,8 @@ def entries() -> list[tuple[str, str, str, list[dict]]]:
             continue
         out.append(("enter", n, (f.__doc__ or "").strip(), [_title(enter=n, fx=[], **({"in": 0.9} if n in ("words", "spring") else {}))]))
     for n, f in moves.FX.items():
-        out.append(("fx", n, (f.__doc__ or "").strip(), [_title(enter="fade", **{"in": 0.25}, fx=[n], **{"for": 2.0})]))
+        extra = {"text": "كلمة مهمة", "mark": ["مهمة"], "size": 120} if n == "marker" else {"size": 190} if n == "knockout" else {}
+        out.append(("fx", n, (f.__doc__ or "").strip(), [_title(enter="fade", **{"in": 0.25}, fx=[n], **{"for": 2.0}, **extra)]))
     for n, f in moves.EXIT.items():
         out.append(("exit", n, (f.__doc__ or "").strip(), [_title(enter="none", exit=n, **{"in": 0.01, "out": 0.8})]))
     for n in shapes.names():
@@ -131,6 +136,13 @@ def entries() -> list[tuple[str, str, str, list[dict]]]:
         ("kind", "kenburns", "تقريب بطيء مع انزلاق", [_title(text="كين بيرنز", enter="none", **{"in": 0.01}), {"kind": "kenburns", "at": 0.05, "for": 2.1, "zoom": 1.18}]),
         ("kind", "whip", "التفاف سريع (ويب)", [_title(text="ويب", enter="none", **{"in": 0.01}), {"kind": "whip", "at": 0.7, "for": 0.5}]),
         ("kind", "tilt", "الكاميرا تنزل على اللقطة", [_title(text="تيلت", enter="none", **{"in": 0.01}), {"kind": "tilt", "at": 0.1, "for": 1.6, "amount": 0.14}]),
+        ("kind", "swap", "كلمة تتبدّل بكلمات ثانية بنفس المكان", [_title(text="أسرع", swap=["أخف", "أقوى"], every=0.55, enter="pop", **{"in": 0.3})]),
+        ("kind", "punch", "تقريب القص: لقطة أقرب من اللي قبلها (يتحط لحاله على القصّات)", [_title(text="قص", enter="none", **{"in": 0.01}), {"kind": "punch", "at": 1.0, "for": 1.2, "zoom": 1.14}]),
+        ("kind", "burst", "انتقال: تقريب خاطف مع ضبابية حركة", [_title(text="انتقال", enter="none", **{"in": 0.01}), {"kind": "burst", "at": 0.8, "for": 0.4}]),
+        ("kind", "glitch", "انتقال: تشويش رقمي", [_title(text="انتقال", enter="none", **{"in": 0.01}), {"kind": "glitch", "at": 0.8, "for": 0.35}]),
+        ("kind", "dip", "انتقال: يغمق ويرجع", [_title(text="انتقال", enter="none", **{"in": 0.01}), {"kind": "dip", "at": 0.8, "for": 0.45}]),
+        ("kind", "slices", "انتقال: شرائح تنزلق لمكانها", [_title(text="انتقال", enter="none", **{"in": 0.01}), {"kind": "slices", "at": 0.8, "for": 0.45}]),
+        ("kind", "leak", "انتقال: ضوء دافي يمر", [_title(text="انتقال", enter="none", **{"in": 0.01}), {"kind": "leak", "at": 0.6, "for": 0.9}]),
         ("kind", "behind", "النص خلف الشخص", [_title(text="خلف الرأس", pos=[0.5, 0.36], size=150, enter="pop", behind=True)]),
         ("kind", "rack", "الخلفية تتضبب والشخص واضح", [{"kind": "rack", "at": 0.1, "for": 2.0, "amount": 12}]),
         ("kind", "dolly", "دولي زوم: الخلفية تتمدد والشخص ثابت", [{"kind": "dolly", "at": 0.1, "for": 2.0, "zoom": 1.35}]),
@@ -138,6 +150,15 @@ def entries() -> list[tuple[str, str, str, list[dict]]]:
         ("kind", "orbit", "دوران حول الشخص (إحساس 360)", [{"kind": "orbit", "at": 0.05, "for": 2.1}]),
         ("kind", "crane", "الكاميرا ترتفع (كرين)", [{"kind": "crane", "at": 0.05, "for": 2.1, "amount": 0.1}]),
     ]
+    from . import person
+    for n in person.EFFECTS:
+        it = {"kind": "person", "effect": n, "at": 0.2, "for": 1.9}
+        if n == "bg":
+            it["bg"] = "#1d2b53"
+        if n == "frame":
+            it["cut"] = 0.45  # the stand-in's head sits lower than in a real selfie video
+        extra = [{"kind": "handheld", "at": 0.0, "for": 2.2, "amount": 60}] if n == "echo" else []  # echo needs movement
+        out.append(("person", n, PERSON_AR[n], [it] + extra))
     sample = _broll_sample()
     for n in L.BRollLayer.TRANS:
         out.append(("transition", n, TRANS_AR[n], [_title(text="الفيديو", enter="none", **{"in": 0.01, "for": 2.6}),
@@ -146,6 +167,10 @@ def entries() -> list[tuple[str, str, str, list[dict]]]:
     return out
 
 
+PERSON_AR = {"outline": "خط ملوّن حول الشخص مع توهج", "glow": "هالة ضوء خلف الشخص", "pop": "الخلفية أبيض وأسود والشخص بألوانه",
+             "spot": "إضاءة على الشخص والخلفية تغمق", "bg": "خلفية جديدة (لون أو صورة أو فيديو أو ضبابية)",
+             "sticker": "اللحظة تتجمد والشخص يصير ستيكر بحدود بيضاء", "clones": "نسخ من الشخص على الجنبين",
+             "echo": "أثر حركة الشخص وراه", "frame": "الفيديو يصغر لبطاقة والشخص يطلع من حدودها"}
 TRANS_AR = {"cut": "قطع مباشر (الأكثر استخداماً)", "fade": "تلاشي ناعم", "slide": "يدخل من اليمين",
             "push-up": "يطلع من تحت", "zoom": "تقريب مع تلاشي", "wipe": "ينكشف من اليمين", "blur": "من ضبابي لواضح"}
 
@@ -168,7 +193,8 @@ def _broll_sample() -> Path:
 SECTIONS = {"enter": ("دخول", "كيف يظهر العنصر"), "fx": ("تأثير", "وش يسوي وهو ظاهر — تقدر تجمع أكثر من وحدة"),
             "exit": ("خروج", "كيف يختفي"), "shape": ("أشكال", "تنرسم قدامك — وتقدر تضيف أشكالك"),
             "kind": ("أنواع العناصر", "عنوان، ملصق، لوحة، عدّاد، وحركات الكاميرا"),
-            "transition": ("انتقالات اللقطات", "كيف تدخل لقطة B-roll وتطلع")}
+            "transition": ("انتقالات اللقطات", "كيف تدخل لقطة B-roll وتطلع"),
+            "person": ("تأثيرات على الشخص", "تحتاج قص الخلفية — في الخطة: {\"kind\": \"person\", \"effect\": \"outline\"}")}
 
 
 def clips(theme_name="midnight", force=False, progress=None) -> tuple[Path, list[tuple[str, str, str, str]]]:
@@ -347,9 +373,10 @@ code{{display:block;direction:ltr;text-align:left;background:var(--card);border:
 <div class="row"><button class="btn" id="copy">انسخ السطر</button><button class="btn ghost" id="copytry">انسخ أمر التجربة</button><button class="btn ghost" id="reset">ابدأ من جديد</button><span class="toast" id="toast"></span></div>
 </div></div>
 <script>
-const st={{enter:"pop",fx:[],exit:"fade",shape:null,kind:"title"}};
+const st={{enter:"pop",fx:[],exit:"fade",shape:null,kind:"title",person:null}};
 const $=id=>document.getElementById(id);
 function line(){{
+  if(st.person) return JSON.stringify({{kind:"person",effect:st.person,on:"<كلمة>",for:2.5}});
   if(st.shape) return JSON.stringify({{kind:"shape",shape:st.shape,on:"<كلمة>",enter:st.enter==="pop"?"draw":st.enter,fx:st.fx,exit:st.exit}});
   if(st.kind==="number") return JSON.stringify({{kind:"number",from:0,to:1299,suffix:" ريال",on:"<كلمة>",enter:st.enter,fx:st.fx,exit:st.exit}});
   return JSON.stringify({{kind:st.kind,text:"<النص>",on:"<كلمة>",enter:st.enter,fx:st.fx,exit:st.exit}});
@@ -358,12 +385,14 @@ function paint(){{
   $("s-enter").textContent=st.enter;$("s-fx").textContent=st.fx.join(" + ")||"—";$("s-exit").textContent=st.exit;$("s-shape").textContent=st.shape||"—";
   $("out").textContent=line();
   document.querySelectorAll(".card").forEach(c=>{{const s=c.dataset.sec,n=c.dataset.name;
-    c.classList.toggle("on",(s==="enter"&&st.enter===n)||(s==="exit"&&st.exit===n)||(s==="fx"&&st.fx.includes(n))||(s==="shape"&&st.shape===n)||(s==="kind"&&st.kind===n));}});
+    c.classList.toggle("on",(s==="enter"&&st.enter===n)||(s==="exit"&&st.exit===n)||(s==="fx"&&st.fx.includes(n))||(s==="shape"&&st.shape===n)||(s==="kind"&&st.kind===n)||(s==="person"&&st.person===n));}});
 }}
 document.querySelectorAll(".card").forEach(c=>c.addEventListener("click",()=>{{
   const s=c.dataset.sec,n=c.dataset.name;
   if($("snd").checked){{document.querySelectorAll("video").forEach(v=>v.muted=true);const v=c.querySelector("video");v.muted=false;v.currentTime=0;v.play().catch(()=>{{}});}}
-  if(s==="enter")st.enter=n;else if(s==="exit")st.exit=n;
+  if(s!=="person")st.person=null;
+  if(s==="person")st.person=st.person===n?null:n;
+  else if(s==="enter")st.enter=n;else if(s==="exit")st.exit=n;
   else if(s==="fx")st.fx=st.fx.includes(n)?st.fx.filter(x=>x!==n):[...st.fx,n];
   else if(s==="shape")st.shape=st.shape===n?null:n;
   else if(["title","tag","note","number"].includes(n)){{st.kind=n;st.shape=null;}}
@@ -373,6 +402,6 @@ document.querySelectorAll("video").forEach(v=>io.observe(v));$("snd")&&$("snd").
 function copy(t,msg){{navigator.clipboard.writeText(t).then(()=>{{$("toast").textContent=msg;setTimeout(()=>$("toast").textContent="",1600)}})}}
 $("copy").onclick=()=>copy(line(),"انسخ ✓ — الصقه في الخطة");
 $("copytry").onclick=()=>copy(`montaji try "مونتاجي" --enter ${{st.enter}} ${{st.fx.map(f=>"--fx "+f).join(" ")}} --exit ${{st.exit}}`.replace(/  +/g," "),"انسخ ✓ — قول للمساعد يشغّله");
-$("reset").onclick=()=>{{Object.assign(st,{{enter:"pop",fx:[],exit:"fade",shape:null,kind:"title"}});paint();}};
+$("reset").onclick=()=>{{Object.assign(st,{{enter:"pop",fx:[],exit:"fade",shape:null,kind:"title",person:null}});paint();}};
 paint();
 </script></body></html>"""

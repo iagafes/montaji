@@ -17,6 +17,8 @@ const ENTER = {
   words(s, p) { s.words = p; },
   draw(s, p) { s.draw = outCubic(p); },
   cap(s, p) { s.scale *= 0.9 + 0.1 * outBack(p, 2.0); s.alpha *= clamp(p * 2.5); },  // the caption's own quick pop
+  type(s, p) {},
+  decrypt(s, p) {},
   spring(s, p) { s.scale *= p > 0 ? outElastic(p) : 0.01; s.alpha *= clamp(p * 4); },
 };
 const FX = {

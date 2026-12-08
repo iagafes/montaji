@@ -1,0 +1,21 @@
+<!-- search-bar: شريط بحث ينكتب فيه السؤال حرف حرف مع مؤشر، وبعدها ضغطة على زر البحث. text = اللي ينكتب. vars: hint (النص الباهت قبل الكتابة)، y (الأساسي 0.30) -->
+<!doctype html><html dir="rtl"><head><link rel="stylesheet" href="_card.css"></head><body>
+<style>
+#c{width:calc(900px*var(--u));display:flex;align-items:center;gap:calc(22px*var(--u));padding:calc(26px*var(--u)) calc(34px*var(--u));border-radius:calc(70px*var(--u));background:rgba(255,255,255,.92);color:#111;border:none}
+#q{flex:1;font-family:var(--font-body);font-size:calc(48px*var(--u));white-space:nowrap;overflow:hidden}
+#q .h{opacity:.4}
+#cur{display:inline-block;width:calc(4px*var(--u));height:1.1em;background:var(--accent);vertical-align:middle;margin-right:2px}
+#go{flex:none;width:calc(84px*var(--u));height:calc(84px*var(--u));border-radius:50%;background:var(--accent);display:flex;align-items:center;justify-content:center}
+#go svg{width:55%;height:55%}
+</style>
+<div id="c" class="card" data-glass><div id="q"><span id="tx"></span><span id="cur"></span></div><div id="go"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5" fill="none" stroke="#fff" stroke-width="2.6"/><path d="M15 15 L21 21" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/></svg></div></div>
+<script src="_card.js"></script>
+<script>
+const c=$('#c');place(c,0.30);const S=[...(M.text||'')],H=V.hint||'ابحث...';
+window.seek=t=>{const L=life(t,.35);c.style.opacity=Math.min(L.i*2,1-L.o);c.style.transform=`translate(-50%,-50%) scale(${.9+.1*back(L.i)})`;
+ const T=Math.min(1.8,S.length*.06),p=cl((t-.35)/T),n=Math.round(p*S.length);
+ $('#tx').innerHTML='';if(n===0)$('#tx').append(el('span','h',H));else $('#tx').textContent=S.slice(0,n).join('');
+ $('#cur').style.opacity=(p<1||Math.floor(t*2.4)%2===0)?1:0;
+ const k=cl((t-.35-T-.25)/.25);$('#go').style.transform=`scale(${1-.18*Math.sin(Math.PI*k)})`;
+ $('#go').style.boxShadow=`0 0 0 ${k*k*40}px color-mix(in srgb,var(--accent) ${Math.round((1-k)*45)}%,transparent)`;};
+</script></body></html>

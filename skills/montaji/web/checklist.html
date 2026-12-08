@@ -1,0 +1,24 @@
+<!-- checklist: قائمة بنود وعلامة صح تنرسم جنب كل بند بالدور. text = العنوان (اختياري). vars: items ("بند 1|بند 2|بند 3" أو قائمة)، cross (أرقام البنود اللي تاخذ ✗ بدل ✓، من 1)، y (الأساسي 0.34) -->
+<!doctype html><html dir="rtl"><head><link rel="stylesheet" href="_card.css"></head><body>
+<style>
+#c{min-width:calc(640px*var(--u));max-width:calc(900px*var(--u));padding:calc(36px*var(--u)) calc(48px*var(--u))}
+#h{font-size:calc(56px*var(--u));margin-bottom:calc(14px*var(--u))}
+.it{display:flex;align-items:center;gap:calc(26px*var(--u));font-family:var(--font-body);font-size:calc(46px*var(--u));padding:calc(12px*var(--u)) 0}
+.bx{flex:none;width:calc(64px*var(--u));height:calc(64px*var(--u));border-radius:calc(18px*var(--u));border:calc(4px*var(--u)) solid rgba(255,255,255,.6);position:relative}
+.bx svg{position:absolute;inset:-12%;width:124%;height:124%}
+.bx path{fill:none;stroke-width:12;stroke-linecap:round;stroke-linejoin:round}
+</style>
+<div id="c" class="card" data-glass><div id="h"></div><div id="l"></div></div>
+<script src="_card.js"></script>
+<script>
+const c=$('#c');place(c,0.34);$('#h').textContent=M.text||'';if(!M.text)$('#h').remove();
+const X=new Set((V.cross||[]).map(Number));
+const I=list(V.items).map((s,i)=>{const d=el('div','it'),b=el('div','bx'),bad=X.has(i+1);
+ b.innerHTML=`<svg viewBox="0 0 100 100"><path pathLength="100" stroke="${bad?'#ff5a5a':'var(--accent)'}" d="${bad?'M28 28 L72 72 M72 28 L28 72':'M24 54 L43 72 L78 30'}"/></svg>`;
+ d.append(b,el('span','',s));$('#l').append(d);return d});
+window.seek=t=>{const L=life(t,.4);c.style.opacity=Math.min(L.i*2,1-L.o);c.style.transform=`translate(-50%,-50%) scale(${.92+.08*back(L.i)})`;
+ I.forEach((d,i)=>{const t0=.35+i*Math.min(.5,(M.dur-1.2)/Math.max(I.length,1));const p=out(cl((t-t0)/.3)),q=cl((t-t0-.18)/.3);
+  d.style.opacity=.35+.65*p;d.style.transform=`translateX(${(1-p)*-40}px)`;const pa=d.querySelector('path');pa.setAttribute('stroke-dasharray',`${out(q)*100} 100`);
+  d.querySelector('.bx').style.transform=`scale(${1+.2*Math.sin(Math.PI*cl((t-t0-.4)/.25))})`;
+  d.querySelector('.bx').style.borderColor=q>.5?'transparent':'rgba(255,255,255,.6)';});};
+</script></body></html>

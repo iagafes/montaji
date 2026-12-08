@@ -1,0 +1,32 @@
+<!-- line-chart: خط بياني ينرسم من اليسار لليمين ونقطة مضيئة على آخر قيمة. text = العنوان (اختياري). vars: points ([10,14,13,22,30])، labels (تحت الخط، اختياري)، unit، y (الأساسي 0.36) -->
+<!doctype html><html dir="rtl"><head><link rel="stylesheet" href="_card.css"></head><body>
+<style>
+#c{width:calc(900px*var(--u));padding:calc(32px*var(--u)) calc(40px*var(--u)) calc(24px*var(--u))}
+#h{font-size:calc(52px*var(--u));text-align:center;margin-bottom:calc(10px*var(--u))}
+svg{width:100%;height:calc(380px*var(--u));overflow:visible}
+#ln{fill:none;stroke:var(--accent);stroke-width:7;stroke-linecap:round;stroke-linejoin:round}
+#ar{fill:var(--accent);opacity:.18}
+.gr{stroke:rgba(255,255,255,.14);stroke-width:2}
+#dot{fill:#fff;stroke:var(--accent);stroke-width:6}
+#val{font-family:var(--font-title);fill:#fff;font-size:44px;text-anchor:middle}
+#lb{display:flex;justify-content:space-between;direction:ltr;font-family:var(--font-body);font-size:calc(30px*var(--u));opacity:.75}
+</style>
+<div id="c" class="card" data-glass><div id="h"></div>
+<svg viewBox="0 0 800 340" preserveAspectRatio="none"><g id="grid"></g><path id="ar"/><path id="ln" pathLength="1000"/><circle id="dot" r="13"/><text id="val"></text></svg><div id="lb"></div></div>
+<script src="_card.js"></script>
+<script>
+const c=$('#c');place(c,0.36);$('#h').textContent=M.text||'';if(!M.text)$('#h').remove();
+const P=(V.points||[1,2,3]).map(Number),mn=Math.min(...P),mx=Math.max(...P),rg=(mx-mn)||1,u=V.unit||'';
+const pts=P.map((v,i)=>[20+i*760/Math.max(P.length-1,1),300-(v-mn)/rg*250]);
+for(let k=0;k<4;k++){const l=document.createElementNS('http://www.w3.org/2000/svg','line');l.setAttribute('class','gr');l.setAttribute('x1',0);l.setAttribute('x2',800);l.setAttribute('y1',50+k*83);l.setAttribute('y2',50+k*83);$('#grid').append(l)}
+let d='M'+pts.map(p=>p.join(' ')).join(' L');$('#ln').setAttribute('d',d);
+(V.labels||[]).forEach(s=>$('#lb').append(el('span','',s)));
+const seg=[0];for(let i=1;i<pts.length;i++)seg.push(seg[i-1]+Math.hypot(pts[i][0]-pts[i-1][0],pts[i][1]-pts[i-1][1]));const tot=seg[seg.length-1]||1;
+function at(f){const s=f*tot;let i=1;while(i<seg.length-1&&seg[i]<s)i++;const k=(s-seg[i-1])/((seg[i]-seg[i-1])||1);return [pts[i-1][0]+(pts[i][0]-pts[i-1][0])*k,pts[i-1][1]+(pts[i][1]-pts[i-1][1])*k,i]}
+window.seek=t=>{const L=life(t,.4);c.style.opacity=Math.min(L.i*2,1-L.o);c.style.transform=`translate(-50%,-50%) scale(${.92+.08*back(L.i)})`;
+ const p=out(cl((t-.35)/Math.min(1.6,M.dur*.5)));$('#ln').setAttribute('stroke-dasharray',`${p*1000} 1000`);
+ const [x,y,i]=at(p);$('#dot').setAttribute('cx',x);$('#dot').setAttribute('cy',y);$('#dot').style.opacity=cl(p*5);
+ $('#ar').setAttribute('d','M'+pts.slice(0,i).map(q=>q.join(' ')).join(' L')+` L${x} ${y} L${x} 340 L20 340 Z`);
+ const v=P[0]+(P[P.length-1]-P[0])*p;$('#val').textContent=num(p>=1?P[P.length-1]:v,String(P[P.length-1]).includes('.')?1:0)+u;
+ $('#val').setAttribute('x',x);$('#val').setAttribute('y',y-30);$('#val').style.opacity=cl((p-.6)*4);};
+</script></body></html>

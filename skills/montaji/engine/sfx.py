@@ -143,6 +143,22 @@ def zap(rng, pitch=1.0):
     return _norm(s * np.exp(-t * 16), 0.45)
 
 
+def glitch(rng, pitch=1.0):
+    """تقطيع رقمي قصير للانتقال المشوّش"""
+    n = int(SR * 0.22)
+    x = np.zeros(n, np.float32)
+    i = 0
+    while i < n:
+        L = int(rng.integers(int(SR * 0.008), int(SR * 0.03)))
+        f = float(rng.uniform(300, 2400)) * pitch
+        seg = np.sign(np.sin(2 * np.pi * f * np.arange(min(L, n - i)) / SR)) * float(rng.uniform(0.2, 0.7))
+        if rng.random() < 0.35:
+            seg = rng.uniform(-0.6, 0.6, len(seg))
+        x[i:i + len(seg)] = seg
+        i += L + int(rng.integers(0, int(SR * 0.012)))
+    return _norm(x * _env(n, 0.002, 0.05), 0.7)
+
+
 def rumble(rng, pitch=1.0, dur=0.6):
     """هزّة منخفضة للاهتزاز"""
     n = int(dur * SR)
@@ -174,7 +190,7 @@ def _edges(f, fi=0.0015, fo=0.025):
 
 
 SOUNDS = {f.__name__: _edges(f, fo=0.08 if f is riser else 0.025)
-          for f in (whoosh, swish, pop, boom, tick, ding, sparkle, scribble, zap, rumble, riser)}
+          for f in (whoosh, swish, pop, boom, tick, ding, sparkle, scribble, zap, rumble, riser, glitch)}
 
 # move -> (sound, volume, where) ; where: "start" | "peak" (just before the move lands)
 ENTER_SFX = {"slam": ("boom", 0.75, "peak"), "pop": ("pop", 0.55, "start"), "spring": ("pop", 0.55, "start"),
@@ -186,7 +202,9 @@ EXIT_SFX = {"sink": ("swish", 0.22), "lift": ("swish", 0.22), "shrink": ("swish"
             "wipe": ("swish", 0.25)}
 CAM_SFX = {"zoom": ("whoosh", 0.3), "flash": ("zap", 0.4), "shake": ("rumble", 0.5), "push": None,
            "snap": ("whoosh", 0.38), "whip": ("whoosh", 0.5), "tilt": ("swish", 0.22), "dolly": ("riser", 0.3),
-           "orbit": ("whoosh", 0.3), "crane": ("riser", 0.22)}  # handheld, kenburns, rack, parallax: quiet
+           "orbit": ("whoosh", 0.3), "crane": ("riser", 0.22),
+           "burst": ("whoosh", 0.26), "glitch": ("glitch", 0.3), "slices": ("swish", 0.26), "leak": None, "dip": None,
+           "punch": None}  # handheld, kenburns, rack, parallax: quiet
 SHAPE_DING = {"check", "star"}
 TRANS_SFX = {"slide": ("whoosh", 0.3), "push-up": ("whoosh", 0.3), "zoom": ("whoosh", 0.28), "wipe": ("swish", 0.3)}
 

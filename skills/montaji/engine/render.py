@@ -208,12 +208,13 @@ def _over_person(frame, person, mask):
     return frame
 
 
-def _matte_for(work, proj, plan, layers, cam, W, H, vf):
+def _matte_for(work, proj, plan, layers, cam, W, H, vf, pfx=()):
     """The person cut-out, only when something needs it (an element "behind" the person or a depth camera move).
     Returns (matte or None, time spans that need a mask). Without a cut-out, behind-elements are omitted (they would
     cover the face) and depth moves use their fallbacks; rack is omitted."""
     spans = [(l.t0 - 0.05, l.t1 + 0.05) for l in layers if l.behind]
     spans += [(c["t0"], c["t1"]) for c in cam if c["kind"] in L.DEPTH_CAM]
+    spans += [(f.t0 - (0.5 if f.kind == "echo" else 0.05), f.t1 + 0.05) for f in pfx]
     if not spans:
         return None, []
     from . import matte
@@ -227,7 +228,7 @@ def _matte_for(work, proj, plan, layers, cam, W, H, vf):
         return mat, spans
     except matte.Missing as e:
         print(f"matte: {e}. Elements marked \"behind\" are left out (they would cover the face); depth camera moves "
-              "fall back to plain ones",
+              "fall back to plain ones" + ("; person effects are left out" if pfx else ""),
               file=sys.stderr)
         _no_matte(layers, cam)
         return None, []
@@ -244,6 +245,23 @@ def _no_matte(layers, cam):
         if c["kind"] in L.DEPTH_CAM:
             c["kind"] = L.FALLBACK_CAM.get(c["kind"], "none")
     cam[:] = [c for c in cam if c["kind"] != "none"]
+
+
+def cut_moves(plan, proj, cam, W, H, src):
+    """Punch-ins and transitions on the cuts (see cuts.py), placed on the face."""
+    from . import cuts, guard, profile
+    d = profile.load()
+    plan = dict(plan)
+    plan.setdefault("cut_moves", d.get("cut_moves", "auto"))
+    probe = None
+
+    def face(t):
+        nonlocal probe
+        if probe is None:
+            probe = guard.Probe(src, W, H, focus_y(plan, proj, W, H), fit_mode(plan, proj, W, H), plan.get("focus_x", 0.5))
+        return probe.face(t)
+    return cuts.plan_moves(proj, plan, cam, plan.get("motion") or d["motion"], face, d["banned"].get("camera", []),
+                           log=lambda m: print(m, file=sys.stderr))
 
 
 def render(work: Path, final=False, start=None, end=None, out=None) -> Path:
@@ -269,6 +287,7 @@ def render(work: Path, final=False, start=None, end=None, out=None) -> Path:
         guard.run(layers, guard.Probe(src, W, H, focus_y(plan, proj, W, H), fit_mode(plan, proj, W, H), plan.get("focus_x", 0.5)), W, H, explicit,
                   log=lambda m: print(m, file=sys.stderr), cfg=guard.config(plan, theme))
     web_text(layers, plan, fps, t_off=start or 0.0, t_end=end)
+    cam += cut_moves(plan, proj, cam, W, H, src)
 
     grade = plan.get("grade", theme.get("video", {}).get("grade", ""))
     fy = focus_y(plan, proj, W, H)
@@ -295,7 +314,9 @@ def render(work: Path, final=False, start=None, end=None, out=None) -> Path:
         DW, DH = W, H
     if grade:
         vf += "," + grade
-    mat, depth_spans = _matte_for(work, proj, plan, layers, cam, W, H, vf)  # before the sounds: fallbacks change moves
+    from . import person as person_fx
+    pfx = person_fx.build(plan, words, theme, W, H, work, fps, log=lambda m: print(m, file=sys.stderr))
+    mat, depth_spans = _matte_for(work, proj, plan, layers, cam, W, H, vf, pfx)  # before the sounds: fallbacks change moves
     ss = ["-ss", str(start)] if start is not None else []
     to = ["-t", str(end - (start or 0))] if end is not None else []
     dec = subprocess.Popen(["ffmpeg", "-v", "error", *ss, "-i", src, *to, "-vf", vf, "-f", "rawvideo",
@@ -304,27 +325,32 @@ def render(work: Path, final=False, start=None, end=None, out=None) -> Path:
     out = Path(out) if out else work / ("preview.mp4" if part else "final.mp4" if final else "review.mp4")
     if final:
         venc = ["-c:v", "libx264", "-preset", "medium", "-crf", str(plan.get("crf", 15)), "-profile:v", "high"]
+        cap = plan.get("max_bitrate", 8 if H > W else None)  # reels: TikTok/Instagram re-encode anyway; YouTube keeps full quality
+        if cap:
+            venc += ["-maxrate", f"{float(cap):g}M", "-bufsize", f"{float(cap) * 2:g}M"]
+            print(f"final: reel bitrate capped at {float(cap):g} Mbps", file=sys.stderr)
     else:
         venc = fast_encoder()
-    af = plan.get("audio", "highpass=f=70,loudnorm=I=-14:TP=-1.2:LRA=9")
     has_audio = media.probe(src).get("audio", True)
     sfx_cfg = plan.get("sfx", {"on": True})
-    if sfx_cfg is False or (isinstance(sfx_cfg, dict) and not sfx_cfg.get("on", True)):
-        sfx_in, amap = [], ["-map", "1:a?", "-af", af]
-    else:
+    track = None
+    if not (sfx_cfg is False or (isinstance(sfx_cfg, dict) and not sfx_cfg.get("on", True))):
         from . import sfx
         vol = float(sfx_cfg.get("volume", 0.45)) if isinstance(sfx_cfg, dict) else 0.45
         events = [e for e in sfx.auto_events(layers, cam) if e[1] not in plan.get("_banned_sounds", [])]
         track = work / "sfx.wav"
         sfx.write_wav(track, sfx.mix(events, proj.get("duration", 60) + 1, vol))
         print(f"sfx: {len(events)} sounds", file=sys.stderr)
-        sfx_in = [*ss, "-i", str(track)]
-        amap = ["-map", "2:a"] if not has_audio else ["-filter_complex", f"[1:a]{af}[v];[v][2:a]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.89:level=false[a]",
-                "-map", "[a]"]
+    from . import audio
+    total = (end if end is not None else proj.get("duration", 60)) - (start or 0.0)
+    a_in, amap = audio.graph(plan, has_audio, track, start or 0.0, total, work, log=lambda m: print(m, file=sys.stderr),
+                             video_len=proj.get("duration"))
+    sfx_in = a_in
     enc = subprocess.Popen(["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
                             "-r", str(fps), "-i", "-", *ss, "-i", src, *to, *sfx_in, "-map", "0:v", *amap,
                             *venc, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
                             "-movflags", "+faststart", "-shortest", str(out)], stdin=subprocess.PIPE)
+    if os.environ.get("MONTAJI_DEBUG"): print(enc.args, file=sys.stderr)
     n, fsize, t_start = 0, DW * DH * 3, time.time()
     t_off = start or 0.0
     on_grid = abs(t_off * fps - round(t_off * fps)) < 1e-3  # a preview from between two frames: masks not cached
@@ -355,6 +381,8 @@ def render(work: Path, final=False, start=None, end=None, out=None) -> Path:
             for lay in back:
                 lay.draw(frame, t)
             frame = _over_person(frame, person, mask)
+        if pfx and mask is not None:
+            frame = person_fx.apply_all(pfx, frame, mask, t)
         for lay in on:
             if lay not in back:
                 lay.draw(frame, t)

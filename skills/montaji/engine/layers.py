@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import sys
 import math
+import random
 import re
 from pathlib import Path
 
@@ -11,6 +12,9 @@ import numpy as np
 
 from . import fx, moves, shapes, text
 
+ARABIC_POOL = "ابتثجحخدذرزسشصضطظعغفقكلمنهوي"
+LATIN_POOL = "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789#$%&@"
+CLASSIC_ONLY = {"write", "dots", "marker", "glitch", "knockout"}  # text moves only the classic drawing makes
 POS_Y = {"top": 0.17, "upper": 0.30, "center": 0.47, "lower": 0.62, "bottom": 0.86}
 
 
@@ -79,9 +83,9 @@ def kashida_text(text: str, wi: int | None, n: int) -> str:
 def find_word(words, query: str, after: float = -1.0):
     """'السعر' / 'السعر#2' / 'نزل سعره' -> (start, end) on the cut timeline."""
     nth = 1
-    if "#" in query:
-        query, n = query.rsplit("#", 1)
-        nth = int(n)
+    m = re.match(r"^(.*\S)#(\d+)$", query.strip())
+    if m and int(m.group(2)) > 0:  # «السعر#2» = the second time; a «#» inside a word (C#) is just text
+        query, nth = m.group(1), int(m.group(2))
     q = [norm(x) for x in query.split() if norm(x)]
     hits = 0
     for i in range(len(words)):
@@ -251,6 +255,27 @@ def web_frame(lay, frame, t, ax, ay, blur=22):
     return True
 
 
+def _glitch_sprite(sp, g, t):
+    """Colour channels pulled apart and a few rows torn sideways."""
+    rng = np.random.default_rng(int(t * 30) + 3)
+    sh = max(1, int(sp.w * 0.02 * g + 2))
+    pad = sh * 2
+    rgb = np.pad(sp.rgb, ((0, 0), (pad, pad), (0, 0)))
+    a = np.pad(sp.a, ((0, 0), (pad, pad)))
+    r = np.roll(rgb[..., 0], sh, axis=1)
+    b = np.roll(rgb[..., 2], -sh, axis=1)
+    ar, ab = np.roll(a, sh, axis=1), np.roll(a, -sh, axis=1)
+    out = np.stack([r, rgb[..., 1], b], -1)
+    a2 = np.maximum(a, np.maximum(ar, ab) * 0.85)
+    for _ in range(int(2 + 5 * g)):
+        y0 = int(rng.integers(0, max(1, sp.h - 4)))
+        h = int(rng.integers(3, max(4, sp.h // 8)))
+        dx = int(rng.normal() * sp.w * 0.04 * g)
+        out[y0:y0 + h] = np.roll(out[y0:y0 + h], dx, axis=1)
+        a2[y0:y0 + h] = np.roll(a2[y0:y0 + h], dx, axis=1)
+    return fx.Sprite(out, a2)
+
+
 class TextLayer(Layer):
     kind = "text"
     z = 20
@@ -287,9 +312,26 @@ class TextLayer(Layer):
                     i += k
             self.klines = [len(x.split()) for x in text.wrap("\n".join(lines), self.font, px, maxw)]
         self._kcache = {}
+        self.swap = [str(x) for x in item.get("swap", [])]
+        if self.swap and self.swap[0] != self.text:
+            self.swap = [self.text] + self.swap
+        self.swap_every = float(item.get("every", 0.9))
+        self.typing = self.enter if self.enter in ("type", "decrypt") else None
+        if self.typing and "in" not in item:  # typing needs time: about 20 letters a second, never over 1.8 s
+            self.tin = min(1.8, 0.05 * len(self.text) + 0.15)
+        self._tfull = self.text
+        if self.typing:  # the lines are fixed by the whole text: a word never jumps to the next line mid-typing
+            px = int(st.get("size", 90) * unit(W, H))
+            maxw = int(W * st.get("width", 0.62 if landscape(W, H) else 0.84)) - 8
+            self._tfull = "\n".join(text.wrap(self.text, self.font, px, maxw))
+        self._labelled = self.kword is not None or bool(self.swap) or bool(self.typing)
+        self.dots = None  # "dots" enter: the dotless writing first, then the dots fall into place
         # built at full stretch first: the guard places it by its widest look
-        self._build(self.text if self.kword is None else self._ktext(self.kmax))
-        self._klabel = None if self.kword is None else self._ktext(self.kmax)
+        widest = max(self.swap, key=len) if self.swap else self.text
+        self._build(widest if self.kword is None else self._ktext(self.kmax))
+        self._klabel = (widest if self.swap else None) if self.kword is None else self._ktext(self.kmax)
+        if self.swap:  # the guard placed it by its widest word; drawing starts from the first
+            self._kashida_to(self.text)
 
     def _build(self, s):
         st, th = self.st, self.theme
@@ -334,9 +376,21 @@ class TextLayer(Layer):
             return {}
 
     def label_at(self, t):
-        """The text at time t from the item's start: only differs from `text` while a word stretches."""
-        if self.kword is None:
+        """The text at time t from the item's start: differs from `text` while a word stretches, while it is
+        being typed or decoded, and for each word of a "swap" list."""
+        if not self._labelled:
             return None
+        if self.swap:
+            return self.swap[min(int(max(t, 0) / max(self.swap_every, 0.1)), len(self.swap) - 1)]
+        if self.typing:
+            p = moves.clamp(t / max(self.tin, 0.01))
+            full = self._tfull
+            k = int(round(p * len(full)))
+            if self.typing == "type":
+                return full[:max(k, 1)].rstrip("\n") or full[:1]
+            rng = random.Random(int(t * 24))
+            pool = ARABIC_POOL if any("\u0600" <= c <= "\u06ff" for c in full) else LATIN_POOL
+            return "".join(c if i < k or c in " \n" else rng.choice(pool) for i, c in enumerate(full))
         s = moves.evaluate(self.t0 + t, self.t0, self.t1, self.enter, self.fx, self.exit, self.tin, self.tout)
         k = 0.0 if s is None or s.kashida < 0 else s.kashida
         return self._ktext(int(round(k * self.kmax)))
@@ -352,7 +406,7 @@ class TextLayer(Layer):
         return "\n".join(lines)
 
     def web_labels(self, times):
-        if self.kword is None:
+        if not self._labelled:
             return None
         return [self.label_at(x) for x in times]
 
@@ -360,17 +414,23 @@ class TextLayer(Layer):
         if label is None or label == self._klabel:
             return
         if self._klabel is not None:
+            if len(self._kcache) > 300:
+                self._kcache.clear()
             self._kcache[self._klabel] = (self.ts, self.sp, self.off, self.mark_sp)
         if label in self._kcache:
             self.ts, self.sp, self.off, self.mark_sp = self._kcache[label]
         else:
             self._build(label)
         self._klabel = label
+        self.dots = None  # the falling dots belong to the text now shown: found again for it
 
     def use_web(self, fps, log=None, t_off=0.0):
         """Draw this text with the browser (same style, same move names, finer motion). Python stays the fallback.
         Frames are drawn at the exact times the video frames fall on (t_off + m / fps), not a grid from t0."""
         from . import web
+        only = CLASSIC_ONLY & ({self.enter, self.exit} | set(self.fx))
+        if only:
+            raise ValueError(f"«{', '.join(sorted(only))}» is drawn by the classic way")
         fp = Path(text.font_path(self.font)).resolve()
         if fp.parent != web.FONTS.resolve():  # a font of your own: the classic drawing knows it, the page would guess
             raise ValueError(f"font {fp.name} is not one of montaji's fonts")
@@ -408,11 +468,16 @@ class TextLayer(Layer):
         s = self.state(t)
         if s is None or s.alpha <= 0.003:
             return
-        if self.kword is not None and type(self).label_at is TextLayer.label_at:
+        if self._labelled and type(self).label_at is TextLayer.label_at:
             self._kashida_to(self.label_at(t - self.t0))
         sp = self.sp
-        if self.mark_sp is not None:
+        if self.mark_sp is not None and "marker" not in self.fx:
             sp = fx.Sprite(sp.rgb.copy(), sp.a.copy(), sp.glass, sp.glass_blur).over(self.mark_sp)
+        if s.marker > 0 and self.mark:  # over the box (if any), under the letters
+            letters = fx.Sprite.solid(np.pad(self.ts.alpha, self.off), color_of(self.theme, self.st.get("color")))
+            sp = fx.Sprite(sp.rgb.copy(), sp.a.copy(), sp.glass, sp.glass_blur).over(self._marker(s.marker)).over(letters)
+        if s.dots < 1:
+            sp = self._dots(sp, s.dots)
         if s.shine >= 0:
             band = shine_mask(sp.h, sp.w, s.shine) * np.pad(self.ts.alpha, self.off) * 0.85
             sp = fx.Sprite(sp.rgb.copy(), sp.a.copy(), sp.glass, sp.glass_blur).over(fx.Sprite.solid(band, "#FFFFFF"))
@@ -424,9 +489,104 @@ class TextLayer(Layer):
         if s.words < 1:
             wm = self._word_mask(s.words)
             mask = wm if mask is None else mask * wm
+        if s.write < 1:
+            wm = self._write_mask(sp, s.write)
+            mask = wm if mask is None else mask * wm
         out = sp.transformed(scale=s.scale, blur=s.blur, alpha=s.alpha, mask=mask)
         out = rotate(out, self.rot + s.rot)
-        fx.place(frame, out, self.x * self.W + s.dx, self.y * self.H + s.dy)
+        if s.glitch > 0.02:
+            out = _glitch_sprite(out, s.glitch, t)
+        cx, cy = self.x * self.W + s.dx, self.y * self.H + s.dy
+        if s.knockout > 0.01:  # the letters become windows onto the video; everything around goes dark
+            A = np.zeros(frame.shape, np.uint8)
+            fx.place(A, fx.Sprite.solid(np.clip(out.a, 0, 1), "#FFFFFF"), cx, cy)
+            A = A[..., :1].astype(np.float32) / 255
+            k = s.knockout
+            f = frame.astype(np.float32)
+            frame[:] = np.clip(f * (1 - 0.78 * k * (1 - A)) * (1 + 0.12 * k * A), 0, 255).astype(np.uint8)
+            if k >= 0.99:
+                return
+            out = out.transformed(alpha=1 - k)
+        fx.place(frame, out, cx, cy)
+
+    def _marker(self, p):
+        """A highlighter stroke behind the marked words, drawn in reading direction."""
+        marks = [norm(m) for m in self.mark]
+        A = np.zeros_like(self.sp.a)
+        rtl = any("\u0600" <= c <= "\u06ff" for c in self.text)
+        lh = self.ts.line_h
+        for wd in self.ts.words:
+            if norm(wd.text) not in marks:
+                continue
+            y0 = self.off + self.ts.baseline[wd.line] - int(lh * 0.62)
+            y1 = self.off + self.ts.baseline[wd.line] + int(lh * 0.16)
+            x0, x1 = self.off + wd.x0 - 10, self.off + wd.x1 + 10
+            n = int((x1 - x0) * p)
+            if n <= 0:
+                continue
+            xs = slice(x1 - n, x1) if rtl else slice(x0, x0 + n)
+            A[max(y0, 0):y1, xs] = 0.9
+        A = cv2.GaussianBlur(A, (0, 0), 1.5)
+        return fx.Sprite.solid(A, mark_color(self.theme, self.st))
+
+    def _write_mask(self, sp, p):
+        """Line after line, each line appears in reading direction with a soft pen edge."""
+        m = np.zeros_like(sp.a)
+        lines = sorted({wd.line for wd in self.ts.words})
+        if not lines:
+            return m + 1
+        rtl = any("\u0600" <= c <= "\u06ff" for c in self.text)
+        lh = self.ts.line_h
+        n = len(lines)
+        xx = np.arange(sp.w, dtype=np.float32)
+        for i, ln in enumerate(lines):
+            q = moves.clamp(p * n - i)
+            if q <= 0:
+                continue
+            ws = [wd for wd in self.ts.words if wd.line == ln]
+            x0, x1 = self.off + min(w.x0 for w in ws) - 8, self.off + max(w.x1 for w in ws) + 8
+            edge = (x1 - (x1 - x0) * q) if rtl else (x0 + (x1 - x0) * q)
+            soft = max(6.0, lh * 0.25)
+            row = np.clip(((xx - edge) if rtl else (edge - xx)) / soft + 0.5, 0, 1)
+            y0 = max(self.off + self.ts.baseline[ln] - int(lh * 1.05), 0)
+            y1 = self.off + self.ts.baseline[ln] + int(lh * 0.45)
+            m[y0:y1] = np.maximum(m[y0:y1], row[None, :])
+        if self.st.get("box"):
+            m = np.maximum(m, moves.clamp(p * 4) * (1 - np.pad(self.ts.alpha, self.off)) * (sp.a > 0.01))
+        return m
+
+    def _dots(self, sp, p):
+        """The writing without its dots first; the dots fall in from above and settle with a small bounce."""
+        if self.dots is None:  # the dots are the small separate marks of the writing (and the hamzas)
+            full = np.pad(self.ts.alpha, self.off)
+            px = int(self.st.get("size", 90) * unit(self.W, self.H))
+            n, lab, stats, _ = cv2.connectedComponentsWithStats((full > 0.35).astype(np.uint8), 8)
+            small = [i for i in range(1, n) if stats[i, cv2.CC_STAT_AREA] < 0.05 * px * px
+                     and stats[i, cv2.CC_STAT_HEIGHT] < 0.32 * px and stats[i, cv2.CC_STAT_WIDTH] < 0.5 * px]
+            if small:
+                d = np.isin(lab, small).astype(np.uint8)
+                d = cv2.dilate(d, np.ones((3, 3), np.uint8)).astype(np.float32) * full
+                self.dots = (d, full)
+            else:
+                self.dots = False
+        if not self.dots:
+            return sp
+        d, full = self.dots
+        e = moves.out_back(moves.clamp((p - 0.25) / 0.75), 2.4) if p > 0.25 else 0.0
+        fall = int((1 - e) * self.ts.line_h * 0.9)
+        dm = np.zeros_like(d)  # moved up by `fall` (nothing wraps round from the other edge)
+        if fall <= 0:
+            dm = d.copy()
+        elif fall < d.shape[0]:
+            dm[:d.shape[0] - fall] = d[fall:]
+        dm *= moves.clamp((p - 0.1) * 4)
+        keep = np.clip(1 - d / np.maximum(full, 1e-3), 0, 1)  # the letters without their dots
+        a_new = np.clip(sp.a * keep + dm, 0, 1)
+        rgb = sp.rgb / np.maximum(sp.a, 1e-3)[..., None]  # un-premultiply, then the dots take the text colour
+        solid = rgb[(sp.a > 0.9) & (full > 0.9)]
+        col = np.median(solid, 0) if len(solid) else np.array([255, 255, 255], np.float32)
+        rgb = np.where((dm > 0.01)[..., None] & (sp.a < 0.5)[..., None], col, rgb)
+        return fx.Sprite(rgb * a_new[..., None], a_new, sp.glass, sp.glass_blur)
 
 
 class NumberLayer(TextLayer):
@@ -1096,6 +1256,8 @@ def build(plan: dict, theme: dict, words: list[dict], W: int, H: int):
         elif k in CAM_KINDS:
             t0, t1 = span(item, words, default_len=CAM_LEN.get(k, 1.2))
             cam.append(dict(item, kind=k, t0=t0, t1=t1))
+        elif k == "person":
+            pass  # effects on the person: person.py, at render time (they need the cut-out)
         else:
             raise ValueError(f"unknown kind: {k}")
         if len(layers) > n_before:
@@ -1130,10 +1292,13 @@ def build(plan: dict, theme: dict, words: list[dict], W: int, H: int):
 
 
 CAM_KINDS = ("zoom", "push", "flash", "shake", "snap", "handheld", "kenburns", "whip", "tilt",
-             "rack", "dolly", "parallax", "orbit", "crane")
+             "rack", "dolly", "parallax", "orbit", "crane",
+             "punch", "burst", "glitch", "dip", "slices", "leak")
+CUT_FX = ("burst", "glitch", "dip", "slices", "leak", "flash", "whip")  # transitions that sit on a cut
 DEPTH_CAM = {"rack", "dolly", "parallax", "orbit", "crane"}  # these move the person and the background apart
 CAM_LEN = {"push": 4, "kenburns": 5, "handheld": 4, "whip": 0.45, "snap": 1.2, "tilt": 2.2,
-           "rack": 2.4, "dolly": 2.6, "parallax": 3, "orbit": 3, "crane": 3}
+           "rack": 2.4, "dolly": 2.6, "parallax": 3, "orbit": 3, "crane": 3,
+           "punch": 3, "burst": 0.32, "glitch": 0.26, "dip": 0.34, "slices": 0.34, "leak": 0.7}
 FALLBACK_CAM = {"dolly": "push", "parallax": "kenburns", "orbit": "kenburns", "crane": "tilt"}  # no cut-out here
 
 
@@ -1238,6 +1403,7 @@ def camera_m(frame: np.ndarray, t: float, cam: list[dict], mask: np.ndarray | No
     H, W = frame.shape[:2]
     u = W / 1080
     z, dx, dy, rot, flash, whip, roll = 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    burst, post, ctr = 0.0, [], None
     sx = sy = 0.0  # the shake: small, may show a sliver of mirrored edge as before
     for c in cam:
         if not (c["t0"] <= t <= c["t1"]):
@@ -1254,6 +1420,17 @@ def camera_m(frame: np.ndarray, t: float, cam: list[dict], mask: np.ndarray | No
             a = moves.out_cubic(moves.clamp((t - c["t0"]) / 0.07))
             b = 1 - moves.clamp((t - (c["t1"] - 0.07)) / 0.07) if c.get("ease_out", True) else 1
             z *= 1 + amt * min(a, b)
+        elif k == "punch":  # a jump-cut punch-in: closer at once, held for the whole stretch, no easing
+            z *= float(c.get("zoom", 1.12))
+            if "cx" in c:
+                ctr = (float(c["cx"]), float(c.get("cy", 0.4)))
+        elif k == "burst":  # the next shot lands with a quick zoom that settles, motion-blurred
+            p = moves.clamp((t - c["t0"]) / d)
+            g = (1 - p) ** 2 * float(c.get("amount", 1.0))
+            z *= 1 + 0.22 * g
+            burst = max(burst, g)
+        elif k in ("glitch", "dip", "slices", "leak"):
+            post.append(c)
         elif k == "push":
             amt = float(c.get("zoom", 1.08)) - 1
             z *= 1 + amt * (t - c["t0"]) / d
@@ -1290,7 +1467,8 @@ def camera_m(frame: np.ndarray, t: float, cam: list[dict], mask: np.ndarray | No
     dx, dy = dx + sx, dy + sy
     if z != 1.0 or dx or dy or rot:
         fy = float(next((c.get("focus_y", 0.4) for c in cam if c["t0"] <= t <= c["t1"] and "focus_y" in c), 0.4))
-        M = _mat(z, dx, dy, rot, W / 2, H * fy)
+        cxn, cyn = ctr if ctr else (0.5, fy)
+        M = _mat(z, dx, dy, rot, W * cxn, H * cyn)
         frame = cv2.warpAffine(frame, M, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
         if mask is not None:
             mask = cv2.warpAffine(mask, M, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
@@ -1304,9 +1482,70 @@ def camera_m(frame: np.ndarray, t: float, cam: list[dict], mask: np.ndarray | No
         frame = cv2.blur(frame, (kx, 1))
         if mask is not None:
             mask = cv2.blur(mask, (kx, 1))
+    if burst > 0.03:  # zoom blur: the frame blended with a few larger copies of itself
+        acc = frame.astype(np.float32)
+        for i, sc in enumerate((1.03, 1.06, 1.1)):
+            Mz = _mat(1 + (sc - 1) * burst, 0, 0, 0, W / 2, H * 0.42)
+            acc += cv2.warpAffine(frame, Mz, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+        frame = (acc / 4).astype(np.uint8)
+    for c in post:
+        frame = _cut_fx(frame, t, c)
     if flash > 0.002:
         frame = (frame.astype(np.float32) * (1 - flash) + 255 * flash).astype(np.uint8)
     return frame, mask
+
+
+def _cut_fx(frame, t, c):
+    """The looks that sit on a cut: glitch (colour split + torn rows), dip (to black and back),
+    slices (bands that slide in), leak (a warm light that washes over)."""
+    H, W = frame.shape[:2]
+    d = max(c["t1"] - c["t0"], 0.01)
+    p = moves.clamp((t - c["t0"]) / d)
+    a = float(c.get("amount", 1.0))
+    k = c["kind"]
+    if k == "glitch":
+        g = math.sin(math.pi * p) * a
+        if g < 0.05:
+            return frame
+        rng = np.random.default_rng(int(t * 60) + 11)
+        sh = int(W * 0.025 * g)
+        out = frame.copy()
+        out[..., 0] = np.roll(frame[..., 0], sh, axis=1)
+        out[..., 2] = np.roll(frame[..., 2], -sh, axis=1)
+        for _ in range(int(3 + 6 * g)):  # torn rows
+            y0 = int(rng.integers(0, H - 8))
+            h = int(rng.integers(6, max(8, int(H * 0.06))))
+            out[y0:y0 + h] = np.roll(out[y0:y0 + h], int(rng.integers(-1, 2) * W * 0.06 * g + rng.normal() * W * 0.02 * g), axis=1)
+        return out
+    if k == "dip":
+        g = math.sin(math.pi * p) ** 1.5 * a
+        return (frame.astype(np.float32) * (1 - 0.92 * g)).astype(np.uint8)
+    if k == "slices":  # the new shot comes in as bands that slide into place, alternate directions
+        n = int(c.get("bands", 6))
+        out = frame.copy()
+        e = 1 - moves.out_cubic(p)
+        bh = H / n
+        for i in range(n):
+            y0, y1 = int(i * bh), int((i + 1) * bh)
+            off = int((1 if i % 2 else -1) * W * 0.5 * e * a * (1 + 0.15 * i / n))
+            out[y0:y1] = np.roll(frame[y0:y1], off, axis=1)
+            if e > 0.02:
+                out[y0:y1] = (out[y0:y1].astype(np.float32) * (1 - 0.35 * e)).astype(np.uint8)
+        return out
+    if k == "leak":
+        g = math.sin(math.pi * p) * a
+        if g < 0.02:
+            return frame
+        yy, xx = np.mgrid[0:H:8, 0:W:8].astype(np.float32)
+        cx = W * (1.1 - 1.2 * p)
+        cy = H * 0.15
+        r = np.exp(-(((xx - cx) / (W * 0.55)) ** 2 + ((yy - cy) / (H * 0.45)) ** 2))
+        r = cv2.resize(r, (W, H), interpolation=cv2.INTER_LINEAR)[..., None]
+        col = np.array(c.get("color", (255, 168, 80)), np.float32)
+        f = frame.astype(np.float32)
+        out = 255 - (255 - f) * (1 - np.minimum(r * g * 1.25, 1) * col / 255)  # screen blend
+        return np.clip(out, 0, 255).astype(np.uint8)
+    return frame
 
 
 def camera(frame: np.ndarray, t: float, cam: list[dict]) -> np.ndarray:

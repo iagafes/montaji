@@ -1,0 +1,19 @@
+<!-- lower-third: شريط اسم تحت (اسم + صفة) يدخل بمسحة من اليمين. text = الاسم. vars: role (الصفة)، y (الأساسي 0.70) -->
+<!doctype html><html dir="rtl"><head><link rel="stylesheet" href="_card.css"></head><body>
+<style>
+#w{position:absolute;right:calc(70px*var(--u));transform:translateY(-50%);display:flex;align-items:stretch;gap:calc(18px*var(--u))}
+#bar{width:calc(12px*var(--u));border-radius:9px;background:var(--accent);transform-origin:50% 100%}
+#box{overflow:hidden;padding:calc(18px*var(--u)) calc(34px*var(--u)) calc(20px*var(--u));border-radius:calc(22px*var(--u));background:rgba(10,14,24,.62)}
+#n{font-family:var(--font-title);color:#fff;font-size:calc(64px*var(--u));line-height:1.15;white-space:nowrap}
+#r{font-family:var(--font-body);color:var(--accent);font-size:calc(36px*var(--u));white-space:nowrap}
+</style>
+<div id="w"><div id="box" data-glass><div id="n"></div><div id="r"></div></div><div id="bar"></div></div>
+<script src="_card.js"></script>
+<script>
+const w=$('#w');w.style.top=((V.y??0.70)*100)+'%';$('#n').textContent=M.text||'';$('#r').textContent=V.role||'';if(!V.role)$('#r').remove();
+window.seek=t=>{const D=M.dur,o=cl((t-(D-.35))/.35);
+ $('#bar').style.transform=`scaleY(${out(cl(t/.3))*(1-out(o))})`;
+ const p=out(cl((t-.15)/.45))*(1-inq(o));$('#box').style.clipPath=`inset(0 0 0 ${(1-p)*100}%)`;
+ $('#n').style.transform=`translateX(${(1-out(cl((t-.25)/.45)))*-60}px)`;const q=out(cl((t-.45)/.4));$('#r').style.opacity=q*(1-o);
+ $('#r').style.transform=`translateY(${(1-q)*18}px)`;};
+</script></body></html>

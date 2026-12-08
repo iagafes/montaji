@@ -1,0 +1,19 @@
+<!-- notification: إشعار جوال ينزل من فوق ويرجع. text = عنوان الإشعار. vars: app (اسم التطبيق)، body (نص الإشعار)، icon (إيموجي أو حرف)، time (الأساسي «الآن»)، y (الأساسي 0.12) -->
+<!doctype html><html dir="rtl"><head><link rel="stylesheet" href="_card.css"></head><body>
+<style>
+#c{width:calc(920px*var(--u));display:flex;gap:calc(26px*var(--u));align-items:center;padding:calc(26px*var(--u)) calc(30px*var(--u));border-radius:calc(46px*var(--u));
+ background:rgba(245,245,250,.80);color:#111;border:none}
+#ic{flex:none;width:calc(96px*var(--u));height:calc(96px*var(--u));border-radius:calc(24px*var(--u));background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:calc(54px*var(--u));color:#fff}
+#tx{flex:1;min-width:0}
+#top{display:flex;justify-content:space-between;font-family:var(--font-body);font-size:calc(30px*var(--u));opacity:.55}
+#t{font-family:var(--font-title);font-size:calc(42px*var(--u));margin-top:calc(4px*var(--u))}
+#b{font-family:var(--font-body);font-size:calc(36px*var(--u));opacity:.85}
+</style>
+<div id="c" class="card" data-glass><div id="ic"></div><div id="tx"><div id="top"><span id="app"></span><span id="tm"></span></div><div id="t"></div><div id="b"></div></div></div>
+<script src="_card.js"></script>
+<script>
+const c=$('#c');place(c,0.12);$('#ic').textContent=V.icon||'🔔';$('#app').textContent=V.app||'';$('#tm').textContent=V.time||'الآن';
+$('#t').textContent=M.text||'';$('#b').textContent=V.body||'';if(!V.body)$('#b').remove();
+window.seek=t=>{const D=M.dur,i=cl(t/.5),o=cl((t-(D-.4))/.4);
+ c.style.transform=`translate(-50%,-50%) translateY(${(1-back(i,1.3))*-260+inq(o)*-260}px) scale(${.96+.04*out(i)})`;c.style.opacity=Math.min(cl(t/.2),1-o*o);};
+</script></body></html>

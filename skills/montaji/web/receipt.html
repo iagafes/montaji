@@ -1,0 +1,24 @@
+<!-- receipt: فاتورة تطلع من فوق مثل الطابعة، البنود تنكتب وبعدها المجموع. text = العنوان (اسم المحل، اختياري). vars: items ([["القهوة",18],["كيك",22]])، total (يحسبه لو ما انكتب)، currency (الأساسي «ريال»)، y (الأساسي 0.40) -->
+<!doctype html><html dir="rtl"><head><link rel="stylesheet" href="_card.css"></head><body>
+<style>
+#clip{position:absolute;left:50%;transform:translate(-50%,0);overflow:hidden;padding:0 calc(30px*var(--u)) calc(40px*var(--u))}
+#r{width:calc(640px*var(--u));background:#fbfaf6;color:#1a1a1a;padding:calc(34px*var(--u)) calc(40px*var(--u)) calc(30px*var(--u));font-family:var(--font-body);
+ box-shadow:0 calc(20px*var(--u)) calc(40px*var(--u)) rgba(0,0,0,.35);
+ -webkit-mask:linear-gradient(#000,#000) top/100% calc(100% - 14px) no-repeat,radial-gradient(circle at 50% 100%,transparent 9px,#000 10px) bottom/22px 14px repeat-x}
+#h{font-family:var(--font-title);font-size:calc(46px*var(--u));text-align:center;margin-bottom:calc(14px*var(--u))}
+.ln{display:flex;justify-content:space-between;font-size:calc(36px*var(--u));padding:calc(8px*var(--u)) 0}
+.dash{border-top:calc(3px*var(--u)) dashed #bbb;margin:calc(12px*var(--u)) 0}
+#tot{font-family:var(--font-title);font-size:calc(50px*var(--u))}
+#tot b{color:var(--accent);filter:brightness(.8)}
+</style>
+<div id="clip"><div id="r"><div id="h"></div><div class="dash"></div><div id="l"></div><div class="dash"></div><div class="ln" id="tot"><span>المجموع</span><b id="tv"></b></div></div></div>
+<script src="_card.js"></script>
+<script>
+const clip=$('#clip');clip.style.top=((V.y??0.40)*100-22)+'%';$('#h').textContent=M.text||'الفاتورة';
+const cur=V.currency??'ريال',It=V.items||[],tot=V.total!=null?+V.total:It.reduce((a,b)=>a+(+b[1]),0),dec=String(tot).includes('.')?2:0;
+const Ls=It.map(x=>{const d=el('div','ln');d.append(el('span','',x[0]),el('span','',num(+x[1],dec)+' '+cur));$('#l').append(d);return d});
+window.seek=t=>{const D=M.dur,o=cl((t-(D-.35))/.35),r=$('#r'),h=r.offsetHeight;
+ const p=out(cl(t/Math.min(1.2,D*.4)));r.style.transform=`translateY(${-(1-p)*h}px)`;clip.style.opacity=1-o;
+ Ls.forEach((d,i)=>{const q=cl((t-.3-i*.2)/.25);d.style.opacity=q});
+ const k=out(cl((t-.4-Ls.length*.2)/.6));$('#tv').textContent=num(tot*k,dec)+' '+cur;$('#tot').style.opacity=cl(k*3);};
+</script></body></html>

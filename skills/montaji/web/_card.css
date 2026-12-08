@@ -1,0 +1,6 @@
+.card{position:absolute;left:50%;transform:translate(-50%,-50%);box-sizing:border-box;color:#fff;font-family:var(--font-title);
+ border-radius:calc(40px*var(--u));background:linear-gradient(140deg,rgba(255,255,255,.18),rgba(255,255,255,.04)),rgba(10,14,24,.55);
+ border:calc(2px*var(--u)) solid rgba(255,255,255,.35);box-shadow:0 calc(24px*var(--u)) calc(70px*var(--u)) rgba(0,0,0,.4),inset 0 calc(2px*var(--u)) 0 rgba(255,255,255,.35)}
+.body{font-family:var(--font-body)}
+.acc{color:var(--accent)}
+.mut{opacity:.72}

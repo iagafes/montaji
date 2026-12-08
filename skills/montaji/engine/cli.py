@@ -456,6 +456,42 @@ def cmd_safe(a):
         sys.exit(2)
 
 
+def cmd_auto(a):
+    from . import auto
+    why = auto.run(Path(a.work), replace=a.replace)
+    print(f"auto: {len(why)} moments picked from what is said ({'motion ' + (json.loads((Path(a.work) / 'plan.json').read_text(encoding='utf-8')).get('motion') or 'from profile')})")
+    for w in why:
+        print("  " + w)
+    print("plan.json written: read it, change anything that does not fit, then render")
+
+
+def cmd_check(a):
+    from . import check
+    res = check.run(Path(a.work))
+    for n in res["notes"]:
+        print("note: " + n)
+    done = ["cuts", "short pieces"] + ([] if "picture and loudness" in res["skipped"] else
+                                       ["black/frozen picture", "loudness", "clipping", "exposure", "colour"]) \
+        + ([] if any(x.startswith("safe zone") for x in res["skipped"]) else ["safe zone"])
+    if res["skipped"]:
+        print(f"check: incomplete ({', '.join(res['skipped'])} not checked)")
+    if not res["problems"]:
+        print(f"check: OK ({', '.join(done)})")
+        return
+    for i, p in enumerate(res["problems"], 1):
+        print(f"{i:2d}. {p['t']:6.2f}s  [{p['kind']}] {p['what']}")
+    sys.exit(2)
+
+
+def cmd_shots(a):
+    from . import check
+    ts, out, src, more = check.shots(Path(a.work), threshold=a.threshold)
+    for i, t in enumerate(ts, 1):
+        print(f"#{i:<3d} {t:6.2f}s")
+    print(f"from {src}" + (f" · {more} more changes after #{len(ts)} not shown" if more else ""))
+    print(f"SHEET {out}")
+
+
 def cmd_fillers(a):
     from . import edit, fillers
     w = edit.Work(a.work)
@@ -744,6 +780,17 @@ def main(argv=None):
     sf = sub.add_parser("safe", help="check titles and captions against the Instagram/TikTok safe zone (+ a picture)")
     sf.add_argument("work")
     sf.set_defaults(f=cmd_safe)
+    au = sub.add_parser("auto", help="pick titles, numbers, cards, camera moves and effects from what is said (when no direction is given)")
+    au.add_argument("work")
+    au.add_argument("--replace", action="store_true", help="start the elements over even if the plan has some")
+    au.set_defaults(f=cmd_auto)
+    ck = sub.add_parser("check", help="before publishing: clicks at cuts, too-short pieces, black/frozen picture, loudness, clipping, exposure, colour cast, safe zone")
+    ck.add_argument("work")
+    ck.set_defaults(f=cmd_check)
+    sz = sub.add_parser("shots", help="every shot change (cuts + scene changes) on one numbered picture")
+    sz.add_argument("work")
+    sz.add_argument("--threshold", type=float, default=0.32)
+    sz.set_defaults(f=cmd_shots)
     cl = sub.add_parser("clean", help="find mumbled / garbled / looping stretches the speech-to-text was unsure about; --apply cuts them")
     cl.add_argument("work")
     cl.add_argument("--apply", nargs="+", help="auto (the ✓ ones) · all · or ids")

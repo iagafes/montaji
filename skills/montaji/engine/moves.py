@@ -26,6 +26,11 @@ class State:
     shine: float = -1.0        # -1 off, else 0..1 sweep position
     rot: float = 0.0
     kashida: float = -1.0      # -1 off, else 0..1 how far an Arabic word is stretched (fx "stretch")
+    write: float = 1.0         # 0..1 hand-writing progress, line by line (enter "write")
+    dots: float = 1.0          # 0..1 the dots falling into place (enter "dots")
+    marker: float = 0.0        # 0..1 a highlighter stroke behind the marked words (fx "marker")
+    glitch: float = 0.0        # 0..1 colour split and torn rows (fx "glitch")
+    knockout: float = 0.0      # 0..1 the video seen through the letters (fx "knockout")
 
 
 # ---------- easing ----------
@@ -161,6 +166,29 @@ def _e_draw(s, p):
     s.draw = out_cubic(p)
 
 
+@enter("type")
+def _e_type(s, p):
+    """آلة كاتبة: حرف حرف (يطول حسب طول النص)"""
+
+
+@enter("decrypt")
+def _e_decrypt(s, p):
+    """فك تشفير: حروف عشوائية تثبت على الكلام الصح وحدة وحدة"""
+
+
+@enter("write")
+def _e_write(s, p):
+    """كتابة باليد: كل سطر ينكتب من اليمين لليسار ورا الثاني"""
+    s.write = p
+
+
+@enter("dots")
+def _e_dots(s, p):
+    """النقاط تطيح: الكلام يظهر بدون نقاط، وبعدها تنزل النقاط في مكانها"""
+    s.alpha *= clamp(p * 5)
+    s.dots = p
+
+
 @enter("spring")
 def _e_spring(s, p):
     """نطّة مطاطية"""
@@ -214,6 +242,26 @@ def _f_tilt(s, t, d):
 def _f_stretch(s, t, d):
     """مطّ الكشيدة: كلمة عربية تمتد بالكشيدة وتبقى ممدودة"""
     s.kashida = out_cubic(clamp(t / 0.7)) if t > 0 else 0.0
+
+
+@fx("marker")
+def _f_marker(s, t, d):
+    """قلم تحديد (هايلايتر) ينرسم خلف الكلمات المحددة في "mark\""""
+    s.marker = out_cubic(clamp(t / 0.45)) if t > 0 else 0.0
+
+
+@fx("glitch")
+def _f_glitch(s, t, d):
+    """تشويش رقمي: ألوان تنفصل وسطور تنقطع، دفعة أول ما يثبت وبعدها لمحات"""
+    burst = clamp(1 - t / 0.4) if t >= 0 else 0
+    blip = 0.6 if (t % 1.7) < 0.08 else 0
+    s.glitch = max(burst, blip)
+
+
+@fx("knockout")
+def _f_knockout(s, t, d):
+    """الفيديو يبان من داخل الحروف، وكل اللي حولها يغمق"""
+    s.knockout = out_cubic(clamp(t / 0.5)) if t > 0 else 0.0
 
 
 @fx("drift")

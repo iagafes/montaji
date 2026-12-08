@@ -1,0 +1,23 @@
+<!-- versus: مقارنة بين شيئين جنب بعض والصفوف تطلع وحدة وحدة، والفايز يلمع. vars: a، b (الاسمين)، rows ([["الشاشة","6.1","6.7"], ...])، win ("a" أو "b")، y (الأساسي 0.36) -->
+<!doctype html><html dir="rtl"><head><link rel="stylesheet" href="_card.css"></head><body>
+<style>
+#c{width:calc(900px*var(--u));padding:calc(34px*var(--u)) calc(30px*var(--u))}
+.hd,.row{display:grid;grid-template-columns:1fr calc(200px*var(--u)) 1fr;align-items:center;text-align:center}
+.hd{font-size:calc(58px*var(--u));margin-bottom:calc(18px*var(--u))}
+#vs{font-size:calc(50px*var(--u));color:var(--ink,#111);background:var(--accent);border-radius:50%;width:calc(96px*var(--u));height:calc(96px*var(--u));line-height:calc(96px*var(--u));margin:auto}
+.row{font-family:var(--font-body);font-size:calc(42px*var(--u));padding:calc(14px*var(--u)) 0;border-top:calc(2px*var(--u)) solid rgba(255,255,255,.14)}
+.row .k{opacity:.7;font-size:calc(34px*var(--u))}
+.win{color:var(--accent)}
+</style>
+<div id="c" class="card" data-glass><div class="hd"><span id="a"></span><div id="vs">VS</div><span id="b"></span></div><div id="rows"></div></div>
+<script src="_card.js"></script>
+<script>
+const c=$('#c');place(c,0.36);$('#a').textContent=V.a||'';$('#b').textContent=V.b||'';
+const R=(V.rows||[]).map(r=>{const d=el('div','row');d.append(el('span','',r[1]),el('span','k',r[0]),el('span','',r[2]));$('#rows').append(d);return d});
+if(V.win)(V.win==='a'?$('#a'):$('#b')).dataset.w=1;
+window.seek=t=>{const L=life(t,.45);c.style.opacity=Math.min(L.i*2,1-L.o);c.style.transform=`translate(-50%,-50%) scale(${.9+.1*back(L.i)-.06*L.o})`;
+ const ha=out(cl((t-.1)/.4));$('#a').style.transform=`translateX(${(1-ha)*120}px)`;$('#b').style.transform=`translateX(${(1-ha)*-120}px)`;
+ $('#vs').style.transform=`scale(${back(cl((t-.3)/.35),2.4)}) rotate(${(1-out(cl((t-.3)/.35)))*-90}deg)`;
+ R.forEach((r,i)=>{const p=out(cl((t-.6-i*.22)/.35));r.style.opacity=p;r.style.transform=`translateY(${(1-p)*30}px)`});
+ const w=document.querySelector('[data-w]');if(w){const p=cl((t-.8-R.length*.22)/.3);w.className=p>0?'win':'';w.style.textShadow=`0 0 ${p*30}px var(--accent)`}};
+</script></body></html>

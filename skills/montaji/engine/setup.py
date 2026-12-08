@@ -129,7 +129,7 @@ class Session:
         ready = self.ready == self.revision(d["theme"])
         if ready:
             for sec, name, desc, clip in self.cards:
-                group = {"enter": "enter", "fx": "fx", "exit": "exit", "shape": "shape", "transition": "transition"}.get(sec)
+                group = {"enter": "enter", "fx": "fx", "exit": "exit", "shape": "shape", "transition": "transition", "person": "person"}.get(sec)
                 if sec == "kind" and (name in CAMERA or name == "behind"):
                     group = "camera"
                 if group:
@@ -152,7 +152,8 @@ class Session:
     def act(self, name, a):
         d = profile.load()
         if name == "set":
-            for k in ("format", "captions", "caption_style", "motion", "broll", "live", "review_page", "safe_zone", "renderer"):
+            for k in ("format", "captions", "caption_style", "motion", "broll", "live", "review_page", "safe_zone", "renderer",
+                      "cut_moves", "voice_clean"):
                 if k in a:
                     profile.set_value(k, a[k], done=False)
                     _say(f"{k} = {a[k]}")
@@ -427,6 +428,9 @@ input[type=range]{width:260px;accent-color:var(--acc)}
  <div class="row" style="align-items:center;gap:10px;margin-top:10px"><b>رسم العناوين والأشكال والكابشن</b><select id="renderer"><option value="auto">بالمتصفح لو موجود (أنعم وأوضح)</option><option value="web">بالمتصفح دائماً</option><option value="classic">الطريقة الكلاسيكية (أسرع)</option></select></div>
  <div class="row" style="align-items:center;gap:10px;margin-top:10px"><b>صفحة المراجعة بعد نسخة المراجعة</b><select id="review_page"><option value="ask">اسألني</option><option value="auto">افتحها لحالها</option><option value="never">لا تعرضها</option></select></div>
  <label class="tg" style="margin-top:10px"><input type="checkbox" id="safezone"> المنطقة الآمنة: أبعد العناوين والكابشن عن أزرار انستقرام وتيك توك (للريل الطولي)</label></div>
+ <h2>القصّات والصوت</h2>
+ <div class="card"><div class="row" style="align-items:center;gap:10px"><b>حركة على القصّات</b><select id="cut_moves"><option value="auto">تقريب بالتناوب وانتقالات حسب باقة الحركات</option><option value="off">قص عادي بدون حركة</option></select></div>
+ <div class="row" style="align-items:center;gap:10px;margin-top:10px"><b>تنظيف صوتك</b><select id="voice_clean"><option value="light">خفيف (يحافظ على طبيعة الصوت)</option><option value="strong">قوي (مكان فيه زحمة أو مكيف)</option><option value="off">بدون تنظيف</option></select></div></div>
  <h2>لقطات B-roll</h2>
  <div class="card"><label class="tg"><input type="checkbox" id="broll"> بعد ما يقص السكتات، يسألني إذا عندي لقطات B-roll ويحطها على الكلام المناسب</label></div>
 </section>
@@ -452,7 +456,7 @@ input[type=range]{width:260px;accent-color:var(--acc)}
 const K="__KEY__";let S=null,poll=null;const OFF=new Set();const $=id=>document.getElementById(id);
 const FORMATS=[["reel","ريل عمودي","انستقرام، تيك توك، شورتس",[54,96]],["youtube","يوتيوب عريض","فيديو يوتيوب كامل",[120,68]]];
 const CAPS=[["auto","يختفي إذا طلع عنوان","الأساسي، والأنظف",1,1],["always","مع العناوين طول الوقت","للي يتابعون بدون صوت",1,0],["off","بدون كابشن","عناوين ورسومات بس",0,1]];
-const GROUPS=[["enter","دخول النص"],["fx","تأثير وهو ظاهر"],["exit","خروج النص"],["shape","الأشكال"],["camera","حركات الكاميرا"],["transition","انتقالات لقطات B-roll"]];
+const GROUPS=[["enter","دخول النص"],["fx","تأثير وهو ظاهر"],["exit","خروج النص"],["shape","الأشكال"],["camera","حركات الكاميرا"],["transition","انتقالات لقطات B-roll"],["person","تأثيرات على الشخص (تحتاج قص الخلفية)"]];
 async function api(p,d){
   const r=await fetch("/api/"+p+"?k="+K,{method:d?"POST":"GET",headers:{"Content-Type":"application/json","X-Montaji":K},body:d?JSON.stringify(d):undefined});
   const j=await r.json();if(!r.ok){$("status").textContent="⚠ "+(j.error||"خطأ");return null}
@@ -466,7 +470,7 @@ function draw(full){
   $("capstyles").innerHTML=Object.entries(S.caption_styles).map(([k,c])=>`<button class="opt ${P.caption_style===k?"on":""}" data-cs="${k}">${c.img?`<img src="/m/${c.img}?k=${K}" style="width:100%;aspect-ratio:1;border-radius:10px;object-fit:cover">`:`<div class="frame" style="width:100%;aspect-ratio:1"></div>`}<b>${c.label}</b><span>${esc(c.about)}</span></button>`).join("");
   $("sfxauto").checked=P.sfx===null;$("sfx").disabled=P.sfx===null;
   const v=P.sfx===null?(({calm:.25,lively:.45,bold:.6,minimal:0})[P.motion]):P.sfx;$("sfx").value=Math.round(v*100);$("sfxv").textContent=v?Math.round(v*100)+"%":"بدون";
-  $("broll").checked=P.broll!=="never";$("live").value=P.live||"ask";$("review_page").value=P.review_page||"ask";$("renderer").value=P.renderer||"auto";$("safezone").checked=(P.safe_zone||"on")!=="off";
+  $("broll").checked=P.broll!=="never";$("live").value=P.live||"ask";$("review_page").value=P.review_page||"ask";$("renderer").value=P.renderer||"auto";$("safezone").checked=(P.safe_zone||"on")!=="off";$("cut_moves").value=P.cut_moves||"auto";$("voice_clean").value=P.voice_clean||"light";
   $("cur").innerHTML=`${sw(S.theme.colors)} <b style="margin-right:8px">${esc(S.theme.label)}</b>`+(P.style&&P.style.notes?`<p class="sub" style="margin:8px 0 0">${esc(P.style.notes)}</p>`:"");
   $("themes").innerHTML=S.themes.map(t=>`<button class="opt ${P.theme===t.name?"on":""}" data-th="${esc(t.name)}">${sw(t.colors)}<b>${esc(t.label)}</b><span>${esc(t.about||"")}${t.mine?" · من صنعك":""}</span></button>`).join("");
   if(full){
@@ -508,7 +512,7 @@ document.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)r
 $("sfxauto").onchange=e=>api("set",{sfx:e.target.checked?null:Number($("sfx").value)/100});
 $("sfx").onchange=e=>api("set",{sfx:Number(e.target.value)/100});
 $("broll").onchange=e=>api("set",{broll:e.target.checked?"ask":"never"});
-$("live").onchange=e=>api("set",{live:e.target.value});$("review_page").onchange=e=>api("set",{review_page:e.target.value});$("renderer").onchange=e=>api("set",{renderer:e.target.value});$("safezone").onchange=e=>api("set",{safe_zone:e.target.checked?"on":"off"});
+$("live").onchange=e=>api("set",{live:e.target.value});$("review_page").onchange=e=>api("set",{review_page:e.target.value});$("renderer").onchange=e=>api("set",{renderer:e.target.value});$("safezone").onchange=e=>api("set",{safe_zone:e.target.checked?"on":"off"});$("cut_moves").onchange=e=>api("set",{cut_moves:e.target.value});$("voice_clean").onchange=e=>api("set",{voice_clean:e.target.value});
 $("usecolors").onclick=()=>api("colors",{colors:[$("c1").value,$("c2").value],light:$("light").checked});
 $("uselogo").onclick=()=>{const f=$("logo").files[0];if(!f){$("status").textContent="⚠ اختر صورة أول";return}
   const r=new FileReader();r.onload=()=>api("logo",{data:r.result,light:$("light").checked});r.readAsDataURL(f)};

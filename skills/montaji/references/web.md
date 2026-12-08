@@ -17,6 +17,7 @@
 
 ## المكتبة الحالية
 `glass-card` (بطاقة زجاج حقيقي)، `kinetic-words` (كلمات تنضرب وحدة وحدة)، `neon-flicker` (سطر نيون يشتعل)، `counter-ring` (عدّاد مع حلقة).
+وبطاقات المعلومات: `price-tag` · `versus` · `checklist` · `lower-third` · `notification` · `bar-chart` · `line-chart` · `speech-bubble` · `search-bar` · `dynamic-island` · `receipt` (مفاتيحها في [plan.md](plan.md) وفي أول سطر من كل صفحة).
 
 ## تكتب صفحتك بنفسك
 صفحة HTML عادية بخلفية شفافة، بمقاس الفيديو. مونتاجي يضيف لها:

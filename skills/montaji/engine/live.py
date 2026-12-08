@@ -32,7 +32,7 @@ BUSY_FILE = ".assistant_busy"
 FEED = "activity.log"
 PLAN_HIST = "plan_history"
 LANES = {"title": "text", "tag": "text", "note": "text", "number": "text", "shape": "art", "image": "art",
-         "html": "art", "remotion": "art", "broll": "clip", "screen": "clip", **{k: "cam" for k in L.CAM_KINDS}}
+         "html": "art", "remotion": "art", "broll": "clip", "screen": "clip", "person": "cam", **{k: "cam" for k in L.CAM_KINDS}}
 LANE_NAMES = {"text": "نصوص", "art": "أشكال وصور", "clip": "لقطات", "cam": "كاميرا"}
 GRACE = 6.0       # the plan changed this recently: the assistant is probably still writing
 LOCK_MAX = 180.0  # a stale lock (a crashed command) stops counting after this
@@ -129,7 +129,7 @@ def assistant_busy(work: Path, own_mtime=None) -> bool:
 # ---------- data ----------
 def _label(it):
     k = it.get("kind", "?")
-    t = it.get("text") or it.get("shape") or it.get("src") or it.get("comp") or ""
+    t = it.get("text") or it.get("shape") or it.get("src") or it.get("comp") or it.get("effect") or ""
     if k == "number":
         t = f"{it.get('from', 0)}→{it.get('to', '')}{it.get('suffix', '')}"
     return (str(t)[:28] or k)
@@ -142,7 +142,10 @@ def timeline(work: Path) -> dict:
     for i, it in enumerate(plan.get("items", [])):
         try:
             k = it.get("kind")  # the same defaults the renderer uses (layers.build)
-            t0, t1 = L.span(it, words, default_len=L.CAM_LEN.get(k, 1.2) if k in L.CAM_KINDS else (6 if k in ("broll", "screen") else 3.0 if k in ("html", "remotion") else 2.6))
+            from .person import LEN as PLEN
+            dl = (L.CAM_LEN.get(k, 1.2) if k in L.CAM_KINDS else 6 if k in ("broll", "screen") else 3.0 if k in ("html", "remotion")
+                  else PLEN.get(it.get("effect", ""), 3.0) if k == "person" else 2.6)
+            t0, t1 = L.span(it, words, default_len=dl)
             err = ""
         except Exception as e:  # a word that is not in the transcript any more
             t0, t1, err = 0.0, 0.0, str(e).splitlines()[-1][:80]

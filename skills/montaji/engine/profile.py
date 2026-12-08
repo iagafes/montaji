@@ -6,7 +6,7 @@
   theme     a built-in theme or one made from the creator's colours / logo / reference video
   motion    calm | lively | bold | minimal   (motion pack: how titles move, how loud the sounds are)
   sfx       0..1 volume of the sound effects (0 = none)
-  favorite  {"enter": [...], "fx": [...], "exit": [...], "shape": [...], "camera": [...], "transition": [...], "sound": [...]}
+  favorite  {"enter": [...], "fx": [...], "exit": [...], "shape": [...], "camera": [...], "transition": [...], "sound": [...], "person": [...]}
   banned    same keys: never used, even if a plan asks for them
   broll     ask | never   ask for B-roll clips after the cut
   live      ask | auto | never   the live timeline: offer it · open it at start · never mention it
@@ -26,7 +26,7 @@ FILE = HOME / "profile.json"
 THEMES = HOME / "themes"
 
 FORMATS = {"reel": (1080, 1920), "youtube": (1920, 1080)}
-GROUPS = ("enter", "fx", "exit", "shape", "camera", "transition", "sound")
+GROUPS = ("enter", "fx", "exit", "shape", "camera", "transition", "sound", "person")
 
 # Motion packs: what each element does when the plan does not say.
 PACKS = {
@@ -88,7 +88,7 @@ CAPTION_STYLES = {
 }
 
 DEFAULT = {"version": 1, "done": False, "format": "reel", "captions": "auto", "caption_style": "box", "theme": "midnight",
-           "motion": "lively", "sfx": None, "favorite": {}, "banned": {}, "broll": "ask", "live": "ask", "review_page": "ask", "safe_zone": "on", "renderer": "auto", "style": {}}
+           "motion": "lively", "sfx": None, "favorite": {}, "banned": {}, "broll": "ask", "live": "ask", "review_page": "ask", "safe_zone": "on", "renderer": "auto", "cut_moves": "auto", "voice_clean": "light", "style": {}}
 
 
 def load() -> dict:
@@ -146,7 +146,12 @@ def set_value(key: str, value: str, done=True) -> dict:
     if key == "theme":
         from .render import load_theme
         load_theme(value)  # must exist
-    if key not in ("format", "captions", "caption_style", "motion", "broll", "live", "review_page", "safe_zone", "renderer", "sfx", "theme"):
+    if key == "cut_moves" and value not in ("auto", "off"):
+        raise ValueError("cut_moves: auto | off")
+    if key == "voice_clean" and value not in ("light", "strong", "off"):
+        raise ValueError("voice_clean: light | strong | off")
+    if key not in ("format", "captions", "caption_style", "motion", "broll", "live", "review_page", "safe_zone", "renderer", "sfx", "theme",
+                   "cut_moves", "voice_clean"):
         raise ValueError(f"unknown setting: {key}")
     d[key] = value
     if done:  # a choice made in chat counts as set up; the page waits for «خلصت»
@@ -213,6 +218,10 @@ def apply(plan: dict, theme: dict, log=print) -> tuple[dict, dict]:
         k = it.get("kind", "title")
         if k in ban["camera"]:
             log(f"profile: «{k}» is off in your effects page, skipped")
+            it["_skip"] = True
+            continue
+        if k == "person" and it.get("effect") in ban["person"]:
+            log(f"profile: person effect «{it.get('effect')}» is off in your effects page, skipped")
             it["_skip"] = True
             continue
         if it.get("behind") and "behind" in ban["camera"]:

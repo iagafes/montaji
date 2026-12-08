@@ -1,0 +1,23 @@
+<!-- bar-chart: أعمدة ترتفع بالدور والرقم فوق كل عمود يعدّ. text = العنوان (اختياري). vars: bars ([["2023",40],["2024",65]])، unit (مثل «%»)، hi (رقم العمود المميّز من 1، الأساسي الأخير)، y (الأساسي 0.36) -->
+<!doctype html><html dir="rtl"><head><link rel="stylesheet" href="_card.css"></head><body>
+<style>
+#c{width:calc(880px*var(--u));padding:calc(34px*var(--u)) calc(44px*var(--u)) calc(26px*var(--u))}
+#h{font-size:calc(52px*var(--u));margin-bottom:calc(20px*var(--u));text-align:center}
+#g{display:flex;align-items:flex-end;justify-content:space-around;height:calc(420px*var(--u));border-bottom:calc(3px*var(--u)) solid rgba(255,255,255,.4);direction:ltr}
+.col{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;flex:1}
+.v{font-size:calc(40px*var(--u));margin-bottom:calc(8px*var(--u))}
+.b{width:62%;border-radius:calc(16px*var(--u)) calc(16px*var(--u)) 0 0;background:rgba(255,255,255,.35)}
+.col.hi .b{background:var(--accent);box-shadow:0 0 calc(30px*var(--u)) color-mix(in srgb,var(--accent) 50%,transparent)}
+.col.hi .v{color:var(--accent)}
+#lb{display:flex;justify-content:space-around;direction:ltr;font-family:var(--font-body);font-size:calc(32px*var(--u));opacity:.8;margin-top:calc(10px*var(--u))}
+#lb span{flex:1;text-align:center}
+</style>
+<div id="c" class="card" data-glass><div id="h"></div><div id="g"></div><div id="lb"></div></div>
+<script src="_card.js"></script>
+<script>
+const c=$('#c');place(c,0.36);$('#h').textContent=M.text||'';if(!M.text)$('#h').remove();
+const B=V.bars||[],mx=Math.max(...B.map(b=>+b[1]),1),hi=(V.hi??B.length)-1,u=V.unit||'',dec=B.some(b=>String(b[1]).includes('.'))?1:0;
+const C=B.map((b,i)=>{const d=el('div','col'+(i===hi?' hi':''));const v=el('div','v'),bb=el('div','b');d.append(v,bb);$('#g').append(d);$('#lb').append(el('span','',b[0]));return {v,bb,val:+b[1]}});
+window.seek=t=>{const L=life(t,.4);c.style.opacity=Math.min(L.i*2,1-L.o);c.style.transform=`translate(-50%,-50%) scale(${.92+.08*back(L.i)})`;
+ C.forEach((k,i)=>{const p=out(cl((t-.35-i*.18)/.7));k.bb.style.height=(p*k.val/mx*82)+'%';k.v.textContent=num(k.val*p,dec)+u;k.v.style.opacity=cl(p*3)});};
+</script></body></html>

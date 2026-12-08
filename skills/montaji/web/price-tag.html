@@ -1,0 +1,25 @@
+<!-- price-tag: بطاقة سعر تتأرجح وتثبت، السعر القديم ينشطب والجديد يعدّ. text = اسم المنتج. vars: price، old (السعر القديم، اختياري)، currency (الأساسي «ريال»)، y (0-1، الأساسي 0.30) -->
+<!doctype html><html dir="rtl"><head><link rel="stylesheet" href="_card.css"></head><body>
+<style>
+#c{padding:calc(36px*var(--u)) calc(64px*var(--u)) calc(40px*var(--u));text-align:center;transform-origin:50% 0;min-width:calc(460px*var(--u))}
+#hole{position:absolute;top:calc(18px*var(--u));left:50%;width:calc(26px*var(--u));height:calc(26px*var(--u));margin-left:calc(-13px*var(--u));border-radius:50%;background:rgba(0,0,0,.55);border:calc(3px*var(--u)) solid rgba(255,255,255,.5)}
+#name{font-family:var(--font-body);font-size:calc(44px*var(--u));margin-top:calc(26px*var(--u));opacity:.92}
+#old{position:relative;display:inline-block;line-height:1;font-size:calc(54px*var(--u));opacity:.6;margin-top:calc(10px*var(--u))}
+#strike{position:absolute;right:-4%;top:44%;height:calc(6px*var(--u));background:#ff4d4d;border-radius:9px;width:0}
+#new{font-size:calc(130px*var(--u));line-height:1.1;color:var(--accent);text-shadow:0 0 calc(30px*var(--u)) color-mix(in srgb,var(--accent) 45%,transparent)}
+#cur{font-size:calc(44px*var(--u));margin-right:calc(10px*var(--u));color:#fff}
+</style>
+<div id="c" class="card" data-glass><div id="hole"></div><div id="name"></div><div><span id="old"><span id="ov"></span><span id="strike"></span></span></div>
+<div><span id="new"></span><span id="cur"></span></div></div>
+<script src="_card.js"></script>
+<script>
+const c=$('#c');place(c,0.30);$('#name').textContent=M.text||'';
+const P=+(V.price??0),O=V.old!=null?+V.old:null,dec=(String(V.price).split('.')[1]||'').length;
+$('#cur').textContent=V.currency??'ريال';
+if(O==null)$('#old').style.display='none';else $('#ov').textContent=num(O,dec);
+window.seek=t=>{const L=life(t,.5);const sw=Math.exp(-3.2*t)*Math.sin(t*9)*14;
+ c.style.opacity=Math.min(L.i*2,1-L.o);c.style.transform=`translate(-50%,-50%) translateY(${(1-out(L.i))*-180}px) rotate(${sw}deg) scale(${1-.1*L.o})`;
+ const s=out(cl((t-.55)/.35));$('#strike').style.width=(s*108)+'%';
+ const k=out(cl((t-(O==null?.4:.85))/.8));const start=O==null?0:O;$('#new').textContent=num(start+(P-start)*k,dec);
+ $('#new').style.transform=`scale(${1+.18*Math.sin(Math.PI*cl((t-(O==null?1.2:1.65))/.3))})`;$('#new').style.display='inline-block';};
+</script></body></html>

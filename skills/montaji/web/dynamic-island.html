@@ -1,0 +1,23 @@
+<!-- dynamic-island: الجزيرة السوداء فوق الشاشة تتمدد وتعرض أيقونة وكلام، وبعدها ترجع حبة صغيرة. text = الكلام. vars: icon (إيموجي)، sub (سطر ثاني صغير، اختياري)، y (الأساسي 0.06) -->
+<!doctype html><html dir="rtl"><head><link rel="stylesheet" href="_card.css"></head><body>
+<style>
+#i{position:absolute;left:50%;transform:translate(-50%,-50%);background:#000;border-radius:calc(80px*var(--u));overflow:hidden;display:flex;align-items:center;justify-content:center;gap:calc(22px*var(--u));
+ box-shadow:0 calc(10px*var(--u)) calc(40px*var(--u)) rgba(0,0,0,.45)}
+#ic{flex:none;width:calc(78px*var(--u));height:calc(78px*var(--u));border-radius:50%;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:calc(42px*var(--u))}
+#tx{color:#fff;font-family:var(--font-title);font-size:calc(42px*var(--u));line-height:1.25;min-width:0;padding:calc(14px*var(--u)) 0}
+#sb{display:block;font-family:var(--font-body);font-size:calc(28px*var(--u));opacity:.65}
+</style>
+<div id="i"><div id="ic"></div><div id="tx"><span id="m"></span><span id="sb"></span></div></div>
+<script src="_card.js"></script>
+<script>
+const I=$('#i');place(I,0.06);$('#ic').textContent=V.icon||'✨';$('#m').textContent=M.text||'';$('#sb').textContent=V.sub||'';if(!V.sub)$('#sb').remove();
+const u=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--u'))||1,H=innerHeight;
+const fullW=Math.min(980*u,innerWidth*.9,$('#tx').scrollWidth+78*u+110*u);
+I.style.width=fullW+'px';I.style.height='auto';I.style.padding=`0 ${40*u}px`;I.style.boxSizing='border-box';
+const fullH=Math.max(I.offsetHeight,(V.sub?150:120)*u),pw=250*u,ph=74*u,m=18*u;  // its real size once the text wraps
+I.style.top=Math.max((V.y??0.06)*H,fullH/2+m)+'px';  // never cut at the top of the frame
+window.seek=t=>{const D=M.dur,g=back(cl((t-.15)/.5),1.2),o=out(cl((t-(D-.5))/.4)),k=Math.max(0,Math.min(1.05,g))*(1-o);
+ I.style.width=(pw+(fullW-pw)*k)+'px';I.style.height=(ph+(fullH-ph)*Math.min(k,1))+'px';
+ const c=cl((t-.45)/.25)*(1-cl((t-(D-.6))/.2));$('#ic').style.opacity=c;$('#tx').style.opacity=c;$('#tx').style.transform=`scale(${.85+.15*c})`;
+ I.style.opacity=Math.min(cl(t/.15),1-cl((t-(D-.12))/.12));};
+</script></body></html>
