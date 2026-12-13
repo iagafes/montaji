@@ -3,7 +3,8 @@
   montaji start VIDEO [--format reel|youtube] [--captions auto|always|off] [--work DIR] [--gap 0.35] [--no-cut] [--lang ar]
   montaji render WORK [--final] [--from S --to E]
   montaji sheet WORK [--n 12]
-  montaji review WORK                   local review page (click to play, fix words, restore cuts)
+  montaji review WORK                   local review page (click to play, fix words, restore cuts, voice notes)
+  montaji notes WORK                    what the creator said and drew on the review page
   montaji fix WORK "خطأ" "صح" [--once]   fix a word everywhere + remember it (glossary)
   montaji glossary [add|remove] ...     channel glossary
   montaji fillers WORK [--apply auto|all|ids]   fillers, stutters, retakes
@@ -458,9 +459,9 @@ def cmd_safe(a):
 
 def cmd_auto(a):
     from . import auto
-    why = auto.run(Path(a.work), replace=a.replace)
+    why, title_drafts = auto.run(Path(a.work), replace=a.replace)
     print(f"auto: {len(why)} moments picked from what is said ({'motion ' + (json.loads((Path(a.work) / 'plan.json').read_text(encoding='utf-8')).get('motion') or 'from profile')})")
-    for w in why:
+    for w in why + title_drafts:
         print("  " + w)
     print("plan.json written: read it, change anything that does not fit, then render")
 
@@ -596,6 +597,16 @@ def cmd_undo(a):
     from . import edit
     lab = edit.Work(a.work).undo()
     print(f"undone: {lab}" if lab else "nothing to undo")
+
+
+def cmd_notes(a):
+    w = Path(a.work).expanduser()
+    f = w / "notes.md"
+    from . import notes
+    open_ = notes.load(w)
+    if open_:
+        print(f"note: {len(open_)} notes not sent yet (the creator has not pressed «خلصت»)")
+    print(f.read_text(encoding="utf-8") if f.exists() else "no notes")
 
 
 def cmd_review(a):
@@ -854,6 +865,9 @@ def main(argv=None):
     rv.add_argument("--port", type=int, default=0)
     rv.add_argument("--open", action="store_true", help="open it in the default browser")
     rv.set_defaults(f=cmd_review)
+    nt = sub.add_parser("notes", help="print the notes left on the review page")
+    nt.add_argument("work")
+    nt.set_defaults(f=cmd_notes)
     pr = sub.add_parser("profile", help="the creator's saved choices (format, captions, colours, motion, effects)")
     pr.add_argument("action", nargs="?", choices=["show", "set", "favorite", "ban", "clear", "skip"], default="show")
     pr.add_argument("key", nargs="?")

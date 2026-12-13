@@ -100,19 +100,40 @@ STOP = {"في", "من", "على", "عن", "الى", "إلى", "أو", "او", "�
         "أن", "كل", "حتى", "خاصة", "خاصه", "فيه", "لي", "له", "ما", "لا", "هو", "هي"}
 
 
+NOISE = ("يعني", "اممم", "امم", "اه")  # the only words that may be dropped from the middle of a phrase
+END = "،,.!?؟؛:…"
+
+
 def _short(ws, start=0, n=5, tidy=True):
-    """Up to n words from `start`: fillers dropped, and no small linking word left hanging at either end."""
+    """Up to n words from `start`, said one after the other: cut at punctuation, and no filler or small linking
+    word left hanging at either end. Words are never pulled out of the middle (that broke the phrase)."""
     fill = {L.norm(f) for f in FILLER}
     stop = {L.norm(f) for f in STOP}
-    out = [w for w in ws[start:start + n + 4] if L.norm(w) not in fill][:n]
-    while len(out) > 1 and L.norm(out[-1]) in stop:
+    noise = {L.norm(f) for f in NOISE}
+    out = []
+    for w in ws[start:]:
+        core = w.strip(END)
+        if core and L.norm(core) not in noise:
+            out.append(core)
+        if len(out) >= n or (out and w[-1:] in END):
+            break
+    while len(out) > 1 and L.norm(out[-1]) in stop | fill:
         out.pop()
     # end on a noun or an adjective (a word with «ال», a strong word or a name), not on a verb left mid-sentence
     while tidy and len(out) > 2 and not (L.norm(out[-1]).startswith("ال") or _strong(out[-1]) or re.match(r"^[A-Za-z]", out[-1])):
         out.pop()
-    while len(out) > 2 and L.norm(out[0]) in stop and start > 0:
+    while len(out) > 2 and start > 0 and L.norm(out[0]) in stop | fill:
         out.pop(0)
     return " ".join(out)
+
+
+def _start(ws, j):
+    """Where a short phrase around word j begins: up to two words back, never across punctuation."""
+    s0 = max(0, j - 2)
+    for k in range(j - 1, s0 - 1, -1):
+        if ws[k][-1:] in END:
+            return k + 1
+    return s0
 
 
 def _pick(lst, banned, fav, default):
@@ -153,16 +174,23 @@ def build(words: list[dict], motion: str, banned: dict, fav: dict, has_matte: bo
     def free(t, need=gap):
         return all(abs(t - u) >= need for u in used)
 
-    # ---- the hook
-    first = lines[0]
-    ws = [w["w"] for w in first]
+    # ---- the hook: the first line with a real word left, starting after any opening filler («والله، ...»)
+    fill = {L.norm(f) for f in FILLER | set(NOISE)}
+    for hi, first in enumerate(lines):
+        ws = [w["w"] for w in first]
+        h = next((j for j, w in enumerate(ws) if (core := L.norm(w.strip(END))) and core not in fill), None)
+        text = _short(ws, h, 5, tidy=False) if h is not None else ""
+        if text:
+            break
+    else:
+        return [], []
+    lines = lines[hi:]
     k = next((j for j, w in enumerate(ws) if _strong(w)), None)
-    text = _short(ws, 0, 5, tidy=False)
-    a0 = _anchor(words, idx[id(first[0])])
-    hook = {"kind": "title", "text": text, **({"on": a0} if a0 else {"at": round(first[0]["s"], 2)}), "for": max(2.0, min(3.2, first[-1]["e"] - first[0]["s"] + 0.4)),
+    a0 = _anchor(words, idx[id(first[h])])
+    hook = {"kind": "title", "text": text, **({"on": a0} if a0 else {"at": round(first[h]["s"], 2)}), "for": max(2.0, min(3.2, first[-1]["e"] - first[0]["s"] + 0.4)),
             "enter": _pick(HOOK_ENTER.get(motion, ["pop"]), ban_e, fav_e, "fade") or "none"}
-    if k is not None and ws[k] in text.split():
-        hook["mark"] = [ws[k]]
+    if k is not None and ws[k].strip(END) in text.split():
+        hook["mark"] = [ws[k].strip(END)]
     if motion in ("lively", "bold") and "beat" not in ban_f:
         hook["fx"] = ["beat"]
     items.append(hook)
@@ -178,20 +206,21 @@ def build(words: list[dict], motion: str, banned: dict, fav: dict, has_matte: bo
         t = ln[0]["s"]
         found = None
         for j, w in enumerate(ws):  # numbers first: a price, a percentage, a count
-            core, sign = _price_parts(w.strip("،,!?؟؛:"))
+            core, sign = _price_parts(w.strip("،,!?؟؛:").rstrip("."))
             v = _n(core)
             if v is None:
                 continue
             punct = "،,.!?؟؛:"
             nxt = ws[j + 1].strip(punct) if j + 1 < len(ws) else ""
             prev = ws[j - 1].strip(punct) if j > 0 else ""
+            nxt2 = ws[j + 2].strip(punct) if j + 2 < len(ws) else ""
             cur = sign or CURRENCY.get(nxt) or CUR_SIGNS.get(prev) or CURRENCY.get(prev if prev in ("$", "€") else "")
             if cur:
                 name = " ".join(x for x in ws if re.match(r"^[A-Za-z][\w+-]*$", x))[:24]
                 found = (9, {"kind": "html", "src": "price-tag", "text": name, "vars": {"price": v, "currency": cur}, "for": 3.0},
                          ln[j], f"price {v:g} {cur}")
-            elif _ascii(w).endswith("%") or nxt in ("بالمية", "بالمئة", "%", "٪", "في المية"):
-                found = (8, {"kind": "number", "from": 0, "to": v, "suffix": "%", "decimals": _dec(w), "for": 2.6}, ln[j], f"{v:g}%")
+            elif _ascii(core).endswith("%") or nxt in ("بالمية", "بالمئة", "%", "٪") or (nxt == "في" and nxt2 in ("المية", "المئة")):
+                found = (8, {"kind": "number", "from": 0, "to": v, "suffix": "%", "decimals": _dec(core), "for": 2.6}, ln[j], f"{v:g}%")
             elif 1900 <= v <= 2100 and float(v).is_integer():
                 found = (4, {"kind": "tag", "text": f"{int(v)}", "for": 2.2}, ln[j], f"year {int(v)}")
             elif v >= 2:
@@ -203,13 +232,17 @@ def build(words: list[dict], motion: str, banned: dict, fav: dict, has_matte: bo
         if not found and ORDINAL.match(ws[0]):
             found = (7, {"kind": "title", "text": _short(ws, 0, 4), "for": 2.4, "pos": "upper"}, ln[0], "a numbered point")
         if not found and (QUESTION.match(ws[0]) or ws[-1].endswith("؟")):
-            if "type" not in ban_e:
-                found = (5, {"kind": "title", "text": _short(ws, 0, 5).rstrip("؟") + "؟", "enter": "type", "for": 2.6}, ln[0], "a question")
+            text = _short(ws, 0, 5)
+            if text and "type" not in ban_e:
+                found = (5, {"kind": "title", "text": text + "؟", "enter": "type", "for": 2.6}, ln[0], "a question")
         if not found:
             for j, w in enumerate(ws):
                 if _strong(w):
-                    s0 = max(0, j - 2)
-                    it = {"kind": "title", "text": _short(ws, s0, 4), "mark": [w], "for": 2.4}
+                    s0 = _start(ws, j)
+                    text = _short(ws, s0, 4)
+                    if w.strip(END) not in text.split():
+                        continue
+                    it = {"kind": "title", "text": text, "mark": [w.strip(END)], "for": 2.4}
                     if "marker" not in ban_f and motion != "minimal":
                         it["fx"] = ["marker"]
                     found = (6, it, ln[s0], f"strong word «{w}»")
@@ -222,8 +255,10 @@ def build(words: list[dict], motion: str, banned: dict, fav: dict, has_matte: bo
                 if "decrypt" not in ban_e:
                     it["enter"] = "decrypt"
                 found = (4, it, ln[j], f"name «{' '.join(lat[:3])}»")
-        if li == len(lines) - 1 and CTA.search(" ".join(ws)):
-            found = (8, {"kind": "title", "text": _short(ws, 0, 4), "for": 2.6, "pos": "lower"}, ln[0], "the closing call")
+        c = next((j for j, w in enumerate(ws)
+                  if CTA.fullmatch(w.strip(END)) or CTA.fullmatch(re.sub("^[وف]", "", w.strip(END)))), None) if li == len(lines) - 1 else None
+        if c is not None:  # from the call itself («تابعوني للمزيد»), not from the sentence before it
+            found = (8, {"kind": "title", "text": _short(ws, c, 4, tidy=False), "for": 2.6, "pos": "lower"}, ln[c], "the closing call")
         if found:
             cands.append((found[0], t, found))
     cands.sort(key=lambda c: -c[0])
@@ -260,7 +295,7 @@ def build(words: list[dict], motion: str, banned: dict, fav: dict, has_matte: bo
         if max(sc, default=0) < 2:
             continue
         j = max(range(len(ws)), key=lambda i: (sc[i], -i))
-        s0 = max(0, j - 2)
+        s0 = _start(ws, j)
         while s0 < j and _content(ws[s0]) == 0:
             s0 += 1
         text = _short(ws, s0, 4)
@@ -269,7 +304,9 @@ def build(words: list[dict], motion: str, banned: dict, fav: dict, has_matte: bo
         a = _anchor(words, idx[id(ln[s0])])
         if a is None:
             continue
-        it = {"kind": "title", "text": text, "mark": [ws[j]], "on": a, "for": 2.3}
+        it = {"kind": "title", "text": text, "on": a, "for": 2.3}
+        if ws[j].strip(END) in text.split():
+            it["mark"] = [ws[j].strip(END)]
         e = _pick(fav_e, ban_e, [], fav_e[0]) if fav_e else None
         if e:
             it["enter"] = e
@@ -287,7 +324,7 @@ def build(words: list[dict], motion: str, banned: dict, fav: dict, has_matte: bo
     return items, why
 
 
-def run(work: Path, replace=False, log=print) -> list[str]:
+def run(work: Path, replace=False, log=print) -> tuple[list[str], list[str]]:
     from . import profile
     work = Path(work)
     plan_p = work / "plan.json"
@@ -305,4 +342,19 @@ def run(work: Path, replace=False, log=print) -> list[str]:
     items, why = build(words, motion, d["banned"], d["favorite"], has_matte)
     plan["items"] = items
     plan_p.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
-    return why
+    return why, drafts(items, words)
+
+
+def drafts(items: list[dict], words: list[dict]) -> list[str]:
+    """Each title with the sentence said there, so the assistant can write it properly."""
+    out = []
+    for n, it in enumerate(items):
+        if it.get("kind") != "title":
+            continue
+        t = L.find_word(words, it["on"])[0] if "on" in it else float(it.get("at", 0)) + 0.01
+        k = max((i for i, w in enumerate(words) if w["s"] <= t + 1e-6), default=0)
+        said = " ".join(w["w"] for w in words[max(0, k - 6):k + 11])  # around it, across line breaks
+        out.append(f"  items[{n}] «{it['text']}»  <- around it: «{said}»")
+    if out:
+        out.insert(0, "TITLES are drafts cut from the speech: rewrite them in plan.json (rules in SKILL.md), then render")
+    return out

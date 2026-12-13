@@ -9,6 +9,7 @@ from __future__ import annotations
 import html
 import json
 import mimetypes
+import re
 import secrets
 import subprocess
 import sys
@@ -18,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import edit, fillers, media
+from . import edit, fillers, media, notes
 
 ROOT = Path(__file__).resolve().parent.parent
 MEDIA = {"review.mp4", "preview.mp4", "cut_proxy.mp4", "audio16k.wav"}
@@ -33,6 +34,8 @@ class Session:
         self.preview_ready = False
         self.error = ""
         self._sug = (None, [])
+        self.nlock = threading.Lock()
+        self.done = None  # number of notes sent; set once, the page is then closing
 
     def suggestions(self, w, rev=None):
         st = rev or edit.stamp(self.work)  # the stamp taken BEFORE w was loaded, so the cache key matches what w holds
@@ -98,8 +101,34 @@ class Session:
         return {"rev": rev, "words": w.cut_words(), "cuts": w.cuts(), "sug": self.suggestions(w, rev), "glossary": edit.load_glossary()["fix"],
                 "video": self.video(), "busy": self.busy, "error": self.error, "last_t": self.last_t,
                 "preview": self.preview_ready == rev, "dur": w.proj["duration"],
+                "pstart": max(0.0, (self.last_t or 0.0) - 2.5), "segs": w.segs, "notes": notes.load(self.work),
                 "log": log.read_text().splitlines()[-6:] if log.exists() else [],
                 "undo": (self.work / edit.HISTORY).exists() and any((self.work / edit.HISTORY).glob("*.json"))}
+
+    # ---------- notes (they change nothing in the project, so no rev check and no work lock) ----------
+    def note(self, path: str, d: dict) -> dict:
+        with self.nlock:
+            if self.done is not None:
+                raise ValueError("جلسة المراجعة انتهت. افتحها من جديد")
+            if path == "note":
+                n = notes.add(self.work, d.get("t", 0), d.get("text"), d.get("audio"), d.get("image"),
+                              d.get("near"), d.get("src"))
+                _say(f"note at {n['t']:.1f}s")
+                return {"saved": n["id"]}  # the page reads the new state on its own: a save is never repeated
+            notes.delete(self.work, str(d.get("id", "")))
+        return self.state()
+
+    def finish(self) -> tuple[int, bool]:
+        """(notes sent, first time). A repeated «خلصت» gets the same answer and writes nothing."""
+        with self.nlock:
+            if self.done is not None:
+                return self.done, False
+            if self.busy:
+                raise ValueError("لحظة، الفيديو يترندر")
+            if any(n.get("pending") for n in notes.load(self.work)):
+                raise Pending()
+            self.done = notes.finish(self.work)
+            return self.done, True
 
     # ---------- actions ----------
     def act(self, path: str, d: dict) -> dict:
@@ -191,6 +220,10 @@ class Session:
         threading.Thread(target=job, daemon=True).start()
 
 
+class Pending(Exception):
+    """«خلصت» while a recording is still being turned into text: the page asks again."""
+
+
 class Stale(Exception):
     pass
 
@@ -239,6 +272,11 @@ def handler(sess: Session, key: str):
                 if name not in MEDIA or not (sess.work / name).exists():
                     return self._send(404, b"", "text/plain")
                 return self._file(sess.work / name)
+            if u.path.startswith("/note/"):
+                name = u.path[6:]
+                if not re.fullmatch(r"[0-9a-f]{8}\.(png|webm|m4a|ogg|wav)", name) or not (sess.work / "notes" / name).exists():
+                    return self._send(404, b"", "text/plain")
+                return self._file(sess.work / "notes" / name)
             if u.path == "/font.ttf":
                 return self._file(ROOT / "assets" / "fonts" / "Tajawal-Bold.ttf")
             self._send(404, b"", "text/plain")
@@ -263,9 +301,25 @@ def handler(sess: Session, key: str):
                 return self._send(403, b"forbidden", "text/plain")
             n = int(self.headers.get("Content-Length", 0) or 0)
             try:
+                if n > 48 << 20:
+                    raise ValueError("الملف كبير، قصّر التسجيل")
                 d = json.loads(self.rfile.read(n) or b"{}")
-                st = sess.act(u.path[5:], d)
+                if u.path == "/api/done":
+                    count, first = sess.finish()
+                    try:
+                        self._send(200, json.dumps({"done": count}).encode())
+                    finally:
+                        if first:
+                            _say(f"DONE — {count} notes" + (f" → {sess.work / 'notes.md'} (read it, then change the video)" if count else ""))
+                            threading.Thread(target=self.server.shutdown, daemon=True).start()
+                    return
+                if u.path in ("/api/note", "/api/note_delete"):
+                    st = sess.note(u.path[5:], d)
+                else:
+                    st = sess.act(u.path[5:], d)
                 self._send(200, json.dumps(st, ensure_ascii=False).encode())
+            except Pending:
+                self._send(409, json.dumps({"pending": True}).encode())
             except Stale:
                 st = dict(sess.state(), error="الصفحة كانت قديمة وتحدّثت الحين. أعد آخر خطوة")
                 self._send(409, json.dumps(st, ensure_ascii=False).encode())
@@ -287,6 +341,7 @@ def serve(work: Path, port=0, open_browser=False):
     sess = Session(work)
     print("preparing the review video...", file=sys.stderr, flush=True)
     sess.video()
+    notes.resume(work)
     key = secrets.token_urlsafe(9)
     srv = _Server(("127.0.0.1", port), handler(sess, key))
     url = f"http://127.0.0.1:{srv.server_address[1]}/?k={key}"
@@ -314,7 +369,8 @@ button{font:inherit;font-size:15px;border:1px solid var(--line);background:var(-
 button:hover{border-color:var(--acc2)}button.p{background:var(--acc);border-color:var(--acc);color:#fff}button:disabled{opacity:.4;cursor:default}
 #status{color:var(--dim);font-size:14px}
 main{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:22px;padding:18px;align-items:start}
-#vid{position:sticky;top:70px;display:flex;flex-direction:column;gap:8px;align-items:center}
+#vid{position:sticky;top:70px;display:flex;flex-direction:column;gap:8px;align-items:center;max-height:calc(100vh - 80px);overflow-y:auto}#vid>*{flex-shrink:0}
+#vid.noting video{max-height:52vh}
 video{max-height:76vh;max-width:min(44vw,900px);border-radius:14px;background:#000}
 #vlabel{font-size:13px;color:var(--dim)}
 #tx{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 20px;user-select:none}
@@ -339,7 +395,13 @@ dialog label{display:block;margin-top:8px;font-size:15px}
 #sug .pill{font-size:12px;padding:0 8px;border-radius:8px;background:#FF6B4A22;color:var(--acc);white-space:nowrap}
 #sug .c{flex:1;color:var(--ink);cursor:pointer}#sug .c b{color:var(--acc);font-weight:normal}#sug .y{color:var(--dim);font-size:12px}
 #sug button{font-size:13px;padding:1px 8px}
-@media (max-width:900px){main{grid-template-columns:1fr}#vid{position:static}video{max-width:100%}}
+#stage{position:relative;line-height:0}#pen{position:absolute;touch-action:none;cursor:crosshair;border-radius:14px}
+#npanel{display:none;flex-direction:column;gap:8px;width:min(100%,420px);border:1px solid var(--acc2);border-radius:14px;padding:10px 12px;background:#0f1828}
+#npanel textarea{width:100%;font:inherit;font-size:15px;min-height:54px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:6px 10px}
+#npanel .row{margin-top:0;flex-wrap:wrap}#rec.on{background:#e5484d;border-color:#e5484d;color:#fff}
+#notes{width:min(100%,420px);font-size:14px}.nt{display:flex;gap:8px;align-items:center;border-top:1px solid var(--line);padding:6px 0}
+.nt img{width:44px;border-radius:6px}.nt .x{flex:1;line-height:1.6}.nt button{font-size:13px;padding:1px 8px}
+@media (max-width:900px){main{grid-template-columns:1fr}#vid{position:static;max-height:none}video{max-width:100%}}
 </style></head><body>
 <header>
  <h1>مراجعة: __NAME__</h1>
@@ -347,11 +409,19 @@ dialog label{display:block;margin-top:8px;font-size:15px}
  <button id="undo" title="Cmd/Ctrl+Z">↶ تراجع</button>
  <button id="part" title="يرندر الثواني اللي تعدّلت بس">شوف التعديل</button>
  <button id="full" class="p">حدّث الفيديو كامل</button>
+ <button id="done" title="يرسل ملاحظاتك للمساعد وينهي جلسة المراجعة">خلصت ✓</button>
 </header>
 <main>
  <section id="tx"><details id="sug" open hidden><summary>اقتراحات القص: <span id="sn"></span></summary><div id="sl"></div><div class="row"><button id="sapply" class="p">قص المحدد</button><span class="y">كل قصّة تقدر ترجعها من ✂ أو بالتراجع</span></div></details>
 <p class="hint">اضغط كلمة يشتغل الفيديو منها · اسحب على كلمات أو Shift+ضغطة تحددها، وبعدين صحّحها أو احذفها · ✂ مكان سكتة انقصّت: اضغطها تسمعها أو ترجّعها</p><div id="lines"></div><div id="gl"></div></section>
- <section id="vid"><video id="v" controls playsinline></video><span id="vlabel"></span><button id="back" hidden>رجوع للفيديو كامل</button></section>
+ <section id="vid"><div id="stage"><video id="v" controls playsinline></video><canvas id="pen" hidden></canvas></div><span id="vlabel"></span><button id="back" hidden>رجوع للفيديو كامل</button>
+ <button id="nadd" class="p">🎙️ ملاحظة على هاللحظة</button>
+ <div id="npanel"><div class="hint" id="nhint"></div>
+  <div class="row"><button id="rec" type="button">● سجّل بصوتك</button><button id="pclear" type="button">امسح الرسم</button></div>
+  <audio id="nplay" controls hidden></audio>
+  <textarea id="ntext" placeholder="أو اكتب هنا"></textarea>
+  <div class="row"><button id="nsave" class="p" type="button">احفظ الملاحظة</button><button id="ncancel" type="button">إلغاء</button></div></div>
+ <div id="notes"></div></section>
 </main>
 <div id="bar"><span class="q" id="bq"></span><button id="bplay">▶ شغّل</button><button id="bfix" class="p">صحّح</button><button id="bdel">احذف من الفيديو</button><button id="bx">✕</button></div>
 <dialog id="dfix"><form method="dialog">
@@ -392,7 +462,7 @@ function draw(){
  const sug=S.sug||[];$("sug").hidden=!sug.length;$("sn").textContent=sug.length+" (حشو، تأتأة، إعادات، أصوات بدون كلام)";
  $("sl").innerHTML=sug.map(x=>'<div class="it"><input type="checkbox" data-id="'+x.id+'" data-sig="'+sig(x)+'"'+((sig(x) in pick?pick[sig(x)]:x.on)?" checked":"")+'><span class="pill">'+x.label+'</span><span class="c" data-at="'+x.at+'">'+esc(x.ctx).replace("«","<b>«").replace("»","»</b>")+(x.why?' <span class="y">'+esc(x.why)+'</span>':'')+'</span><button data-play="'+x.id+'">▶</button></div>').join("");
  sug.forEach(x=>{for(let i=x.i0;i<=x.i1;i++){const e=document.querySelector('.w[data-i="'+i+'"]');if(e)e.classList.add("sg")}});
- paintSel();if(window.sugCount)sugCount();
+ drawNotes();paintSel();if(window.sugCount)sugCount();
 }
 function sugCount(){const n=document.querySelectorAll('#sl input:checked').length;$("sapply").textContent="قص المحدد ("+n+")";$("sapply").disabled=!n}
 function esc(s){return s.replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
@@ -430,6 +500,41 @@ function tick(){if(S&&!V.dataset.prev){const t=V.currentTime;document.querySelec
 setInterval(()=>{if(S&&S.busy)api("state")},1500);
 addEventListener("keydown",e=>{if(e.target.tagName==="INPUT"||e.target.tagName==="TEXTAREA"||e.target.closest("dialog[open]"))return;if(e.key===" "&&!e.target.closest("button,dialog,summary,video,a")){e.preventDefault();V.paused?V.play():V.pause()}if(e.key==="Escape"){sel=null;paintSel()}if((e.metaKey||e.ctrlKey)&&e.key==="z"){e.preventDefault();api("undo",{})}});
 const BUSY2={fillers:"يقص المحدد ويقص الفيديو من جديد..."};Object.assign(BUSY,BUSY2);
+const P=$("pen"),G=P.getContext("2d");let saving=false,finishing=false;let N=null,MR=null,drawn=false,stroke=null;
+function placePen(){P.style.left=V.offsetLeft+"px";P.style.top=V.offsetTop+"px";P.style.width=V.clientWidth+"px";P.style.height=V.clientHeight+"px"}
+function frame(){if(N&&N.frame)G.drawImage(N.frame,0,0);drawn=false;stroke=null}
+function toSrc(t){let acc=0;for(const[a,b]of S.segs){if(t<acc+b-a)return a+t-acc;acc+=b-a}return S.segs.length?S.segs[S.segs.length-1][1]:t}
+function toCut(x){let acc=0;const G2=S.segs;for(let i=0;i<G2.length;i++){const[a,b]=G2[i];if((x>=a-0.0005&&x<b)||(i==G2.length-1&&x>=a&&x<=b+0.02))return acc+Math.max(0,x-a);acc+=b-a}return null}
+function openNote(){if(saving||finishing)return;if(!V.videoWidth){$("status").textContent="الفيديو ما تحمّل للحين";return}V.pause();
+ const nt=V.currentTime+(V.dataset.prev?S.pstart:0),W=S.words;
+ N={t:nt,audio:null,src:toSrc(nt),near:W.filter(w=>w.e>=nt-1.5&&w.s<=nt+1.5).map(w=>w.w).join(" ")};P.width=V.videoWidth;P.height=V.videoHeight;N.frame=document.createElement("canvas");N.frame.width=P.width;N.frame.height=P.height;N.frame.getContext("2d").drawImage(V,0,0,P.width,P.height);frame();P.hidden=false;placePen();V.controls=false;
+ $("nhint").textContent="ملاحظة عند "+fmt(N.t)+" · ارسم على الصورة، وسجّل بصوتك أو اكتب";$("ntext").value="";$("nplay").hidden=true;$("npanel").style.display="flex";$("nadd").hidden=true;$("vid").classList.add("noting");placePen();$("nsave").scrollIntoView({block:"nearest"})}
+function closeNote(){$("vid").classList.remove("noting");if(MR){const r=MR;MR=null;r.onstop=null;try{if(r.state!=="inactive")r.stop()}finally{r.stream.getTracks().forEach(x=>x.stop())}}$("rec").disabled=false;N=null;P.hidden=true;V.controls=true;$("npanel").style.display="none";$("nadd").hidden=false;$("rec").classList.remove("on");$("rec").textContent="● سجّل بصوتك";$("nsave").disabled=false}
+const at=e=>{const r=P.getBoundingClientRect();return[(e.clientX-r.left)*P.width/r.width,(e.clientY-r.top)*P.height/r.height]};
+P.onpointerdown=e=>{P.setPointerCapture(e.pointerId);stroke=at(e)};P.onpointerup=P.onpointercancel=()=>{stroke=null};
+P.onpointermove=e=>{if(!stroke)return;const q=at(e);G.strokeStyle="#ff2d2d";G.lineWidth=Math.max(4,P.width/110);G.lineCap="round";G.beginPath();G.moveTo(...stroke);G.lineTo(...q);G.stroke();stroke=q;drawn=true};
+const dataURL=b=>new Promise(ok=>{const f=new FileReader();f.onload=()=>ok(f.result);f.readAsDataURL(b)});
+$("rec").onclick=async()=>{if(MR){$("rec").disabled=true;if(MR.state!=="inactive")MR.stop();return}
+ const note=N;if(!note)return;$("rec").disabled=true;
+ const fail=()=>{$("status").textContent="⚠ المايك ما اشتغل. اسمح له من المتصفح، أو افتح الصفحة في متصفحك، أو اكتب الملاحظة"};
+ let st,rec;try{st=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){$("rec").disabled=false;fail();return}
+ $("rec").disabled=false;const off=()=>st.getTracks().forEach(x=>x.stop());if(N!==note){off();return}
+ const parts=[];try{rec=new MediaRecorder(st)}catch(e){off();fail();return}MR=rec;rec.ondataavailable=e=>parts.push(e.data);
+ rec.onstop=async()=>{const type=(rec.mimeType||"audio/webm").split(";")[0];off();if(MR===rec)MR=null;if(N!==note)return;const b=new Blob(parts,{type});const data=await dataURL(b);if(N!==note)return;note.audio=data;$("rec").disabled=false;$("nplay").src=URL.createObjectURL(b);$("nplay").hidden=false;$("rec").classList.remove("on");$("rec").textContent="● سجّل من جديد";$("nsave").disabled=false};
+ try{rec.start()}catch(e){off();MR=null;fail();return}$("rec").classList.add("on");$("rec").textContent="■ وقّف التسجيل";$("nsave").disabled=true};
+$("nadd").onclick=openNote;$("ncancel").onclick=closeNote;$("pclear").onclick=frame;
+$("nsave").onclick=async()=>{if(saving||finishing)return;const text=$("ntext").value.trim();if(!N.audio&&!drawn&&!text){$("status").textContent="⚠ سجّل صوتك أو ارسم أو اكتب";return}
+ $("nsave").disabled=true;let ok=false;saving=true;$("done").disabled=true;$("ncancel").disabled=true;$("status").textContent="جاري حفظ الملاحظة...";try{const r=await fetch("/api/note?k="+K,{method:"POST",body:JSON.stringify({t:N.t,src:N.src,near:N.near,text,audio:N.audio,image:drawn?P.toDataURL("image/png"):null})});const j=await r.json();ok=r.ok;if(!ok)$("status").textContent="⚠ "+j.error}catch(e){$("status").textContent="⚠ ما وصلت الملاحظة، جرّب مرة ثانية"}
+ saving=false;$("done").disabled=false;$("ncancel").disabled=false;if(!ok){$("nsave").disabled=false;return}$("status").textContent="انحفظت الملاحظة";closeNote();$("nsave").disabled=false;try{const r=await fetch("/api/state?k="+K);if(!r.ok)throw 0;applyState(await r.json())}catch(e){$("status").textContent="انحفظت الملاحظة. تعذّر تحديث القائمة، حدّث الصفحة"}};
+function drawNotes(){const L=S.notes||[];$("notes").innerHTML=L.length?"<b>ملاحظاتك ("+L.length+")</b>"+L.slice().sort((a,b)=>a.t-b.t).map(n=>'<div class="nt">'+(n.image?'<a href="/note/'+n.image+'?k='+K+'" target="_blank"><img src="/note/'+n.image+'?k='+K+'"></a>':'')+'<span class="x"><button data-t="'+n.t+'" data-src="'+n.src+'">'+(n.src==null?fmt(n.t):toCut(n.src)==null?"انقصّت":fmt(toCut(n.src)))+'</button> '+esc(n.pending?"يفرّغ تسجيلك...":[n.heard,n.text].filter(Boolean).join(" · ")||(n.failed?"التسجيل محفوظ بس ما انقرا":"رسم"))+'</span><button data-del="'+n.id+'">✕</button></div>').join(""):"";}
+$("notes").onclick=async e=>{if(saving)return;const t=e.target.closest("[data-t]"),d=e.target.closest("[data-del]");if(t){const at=t.dataset.src==="null"?+t.dataset.t:toCut(+t.dataset.src);if(at==null){$("status").textContent="⚠ هاللحظة انقصّت من النسخة الحالية"}else{if(N&&!confirm("فيه ملاحظة ما حفظتها. تبي تتركها وتروح لهالوقت؟"))return;closeNote();backToMain();V.currentTime=at}}if(d)await api("note_delete",{id:d.dataset.del})};
+$("done").onclick=async()=>{if(saving||finishing)return;if(N&&!confirm("فيه ملاحظة ما حفظتها. تخلص بدونها؟"))return;finishing=true;$("done").disabled=true;$("nadd").disabled=true;let r,j;
+ const back=()=>{finishing=false;$("done").disabled=false;$("nadd").disabled=false};
+ for(;;){try{r=await fetch("/api/done?k="+K,{method:"POST",body:"{}"});j=await r.json()}catch(e){back();$("status").textContent="⚠ ما وصل الطلب، جرّب مرة ثانية";return}
+  if(r.status!==409||!j.pending)break;$("status").textContent="أفرّغ تسجيلك، وأرسل ملاحظاتك أول ما يخلص...";await new Promise(ok=>setTimeout(ok,1000))}
+ if(!r.ok){back();$("status").textContent="⚠ "+j.error;return}
+ closeNote();document.body.innerHTML='<main style="display:block;text-align:center;padding:60px 20px"><h2>تمام ✓</h2><p>'+(j.done?"وصلت ملاحظاتك ("+j.done+") للمساعد.":"ما فيه ملاحظات.")+' تقدر تقفل الصفحة.</p></main>';S=null};
+setInterval(async()=>{if(S&&!S.busy&&(S.notes||[]).some(n=>n.pending))api("state")},1500);addEventListener("resize",()=>{if(N)placePen()});
 api("state").then(()=>{sugCount();tick()});
 </script></body></html>
 """
