@@ -62,17 +62,20 @@ class Session:
             self.job = {"busy": msg, "progress": 0, "error": "", "result": None, "kind": kind}
 
         def work():
+            failed = False
             try:
                 res = fn()
                 with self.lock:
                     self.job.update(busy="", result=res)
             except Exception as e:  # shown on the page
+                failed = True
                 traceback.print_exc(file=sys.stderr)
                 with self.lock:
                     self.job.update(busy="", error=str(e).splitlines()[-1][:300] if str(e) else e.__class__.__name__)
             with self.lock:
                 again, self.want = self.want, False
-            if again or self.ready != self.revision(profile.load()["theme"]):
+            # a failed preview build is not retried on its own (the error stays on the page); a new request still runs
+            if again or (not (failed and kind == "previews") and self.ready != self.revision(profile.load()["theme"])):
                 try:
                     self.previews()
                 except ValueError:
@@ -324,6 +327,9 @@ class _Server(ThreadingHTTPServer):
 
 
 def serve(port=0, open_browser=False):
+    from . import media
+    if not media._writable(CACHE):
+        raise SystemExit("No writable Montaji cache directory. Set MONTAJI_CACHE to a writable directory.")
     sess = Session()
     sess.previews()
     key = secrets.token_urlsafe(9)

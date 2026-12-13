@@ -3,13 +3,35 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import tempfile
 import subprocess
 import wave
 from pathlib import Path
 
 import numpy as np
 
-CACHE = Path.home() / ".cache" / "montaji"
+def _writable(d: Path) -> bool:
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=d) as probe:  # a fresh unique file: never touches an existing one
+            probe.write(b"\0")
+            probe.flush()
+        return True
+    except OSError:
+        return False
+
+
+def _cache_dir() -> Path:
+    # sandboxed assistants (Codex) may block ~/.cache: fall back to the temp folder so previews still work
+    for d in (os.environ.get("MONTAJI_CACHE"), Path.home() / ".cache" / "montaji",
+              Path(tempfile.gettempdir()) / "montaji-cache"):
+        if d and _writable(Path(d)):
+            return Path(d)
+    return Path(tempfile.gettempdir()) / "montaji-cache"
+
+
+CACHE = _cache_dir()
 
 
 def run(cmd: list[str], quiet=True):

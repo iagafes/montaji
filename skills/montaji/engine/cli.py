@@ -659,7 +659,20 @@ def cmd_doctor(a):
                  else "put a person-matting .onnx in ~/.montaji/models (see references/plan.md)"))
     except Exception as e:
         print(f"optional: person cut-out not available ({e})")
+    from . import media, profile
+    blocked = not media._writable(profile.HOME)
+    if blocked:
+        print(f"blocked: can't save to {profile.HOME} here. Run montaji from a terminal with write access, "
+              "or approve running it outside the sandbox if your assistant session supports approval requests.")
+    if media._writable(media.CACHE):
+        print(f"cache: {media.CACHE}")
+    else:
+        print("missing: no writable montaji cache folder. Set MONTAJI_CACHE to a folder you can write to")
+        ok = False
     print(f"python: {sys.executable}")
+    if ok and blocked:
+        print("not ready: run montaji outside the sandbox (see the blocked line above)")
+        sys.exit(1)
     print("ready" if ok else "fix the items above: run `montaji.py deps` (and install ffmpeg), see references/setup.md")
     if not ok:
         sys.exit(1)

@@ -187,5 +187,6 @@ description: مونتاجي — يحوّل فيديو كلام للكاميرا 
   - من المحادثة: `bin/montaji theme-from <logo> <name>`، وبعدها `bin/montaji profile set theme <name>`.
 - **إذا صار خطأ:** اقرأ آخر سطرين من رسالة الخطأ بس.
   - «word not found» يعني الكلمة اللي كتبتها مو موجودة في الكلام اللي انطبع لك. انسخها من `transcript.txt` بالضبط، لأن الكلام يمكن تصحّح.
+- **في Codex:** إذا تعطّل الإعداد أو طلع `Operation not permitted`، شغّل `montaji doctor`. المعاينات تحتاج مجلد كاش يقبل الكتابة: لو المجلد المعتاد محجوب، مونتاجي يستخدم المجلد المؤقت إذا يقبل الكتابة، وإذا `doctor` قال إن الكاش مو متاح، حدّد مجلد في `MONTAJI_CACHE`. بس حفظ اختيارات المستخدم يحتاج كتابة في `~/.montaji`، وأول تفريغ يحمّل موديل من النت. إذا طبع `doctor` سطر `blocked:` والجلسة تسمح بطلب صلاحية، اطلب موافقة المستخدم وأعد الأمر خارج الساندبوكس.
 - **ويندوز:** استخدم `bin\montaji.cmd` أو `python montaji.py` بدل `bin/montaji`.
 - **أول مرة أو على جهاز جديد:** `bin/montaji doctor`. ولو قال إن فيه شي ناقص: `python3 montaji.py deps` (يثبّت المكتبات في `~/.montaji/venv`)، وثبّت ffmpeg، وشوف [references/setup.md](references/setup.md).
