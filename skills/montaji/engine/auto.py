@@ -339,6 +339,8 @@ def run(work: Path, replace=False, log=print) -> tuple[list[str], list[str]]:
         has_matte = matte.available() is not None
     except Exception:
         has_matte = False
+    if (work / "film.json").exists():  # a film has no person to cut out
+        has_matte = False
     items, why = build(words, motion, d["banned"], d["favorite"], has_matte)
     plan["items"] = items
     plan_p.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")

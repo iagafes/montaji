@@ -133,7 +133,7 @@ class Session:
         if ready:
             for sec, name, desc, clip in self.cards:
                 group = {"enter": "enter", "fx": "fx", "exit": "exit", "shape": "shape", "transition": "transition", "person": "person"}.get(sec)
-                if sec == "kind" and (name in CAMERA or name == "behind"):
+                if sec == "kind" and (name in CAMERA or name in ("behind", "follow-palm", "follow-face")):
                     group = "camera"
                 if group:
                     cards.append({"group": group, "name": name, "desc": desc, "clip": f"{d['theme']}/clips/{clip}"})

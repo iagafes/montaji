@@ -1,0 +1,61 @@
+<!-- machine: جهاز مقطوع يترسم بالحبر قطعة قطعة، وبعدها يشتغل (مراوح تدور وسوائل وهواء تتحرك). text = عنوان صغير فوق (اختياري). vars: parts (قائمة قطع)، flows (قائمة مسارات حركة)، y (الأساسي 0.40)، size (الأساسي 0.92). كل الإحداثيات من 0 إلى 100 داخل مربع. قطعة: {type: rect|circle|line|path, x,y,w,h,r | cx,cy,r | d, label, lp:[x,y], pt:[x,y], at, spin, fill, color}. مسار: {path:[[x,y],...], at, n, speed, color, r} -->
+<!doctype html><html dir="rtl"><head><meta charset="utf-8"></head><body>
+<style>
+#stage{position:absolute;transform:translate(-50%,-50%)}
+svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.lbl{position:absolute;transform:translate(-50%,-50%);white-space:nowrap;font-family:var(--font-body);color:var(--text);font-size:calc(40px*var(--u));
+ padding:calc(8px*var(--u)) calc(20px*var(--u));border-radius:calc(22px*var(--u));background:rgba(10,14,24,.62);border:calc(2px*var(--u)) solid color-mix(in srgb,var(--accent2) 55%,transparent)}
+#ttl{position:absolute;left:50%;transform:translateX(-50%);font-family:var(--font-title);color:var(--text);font-size:calc(58px*var(--u));text-align:center;white-space:nowrap}
+</style>
+<div id="ttl"></div><div id="stage"><svg viewBox="0 0 100 100" id="sv"></svg></div>
+<script>
+const M=window.MONTAJI,V=M.vars||{},NS='http://www.w3.org/2000/svg';
+const cl=x=>Math.max(0,Math.min(1,x)),ease=p=>1-Math.pow(1-p,3);
+const U=Math.min(M.W,M.H),Y=Math.max(U*.2,Math.min(M.H-U*.2,M.H*num0(V.y,0.40))),pad=M.text?U*.14:U*.02;
+function num0(v,d){return Number.isFinite(+v)&&v!==null&&v!==''?+v:d}
+const S=Math.max(U*.2,Math.min(U*num0(V.size,0.92),2*(Y-pad),2*(M.H-Y-U*.02))),stage=document.getElementById('stage'),sv=document.getElementById('sv');
+stage.style.width=stage.style.height=S+'px';stage.style.left=(M.W/2)+'px';stage.style.top=Y+'px';
+const T=document.getElementById('ttl');T.textContent=M.text||'';T.style.top=Math.max(8,Y-S/2-U*0.1)+'px';
+const col=c=>!c?'var(--text)':(['accent','accent2','text'].includes(c)?`var(--${c})`:c);
+const parts=(V.parts||[]).slice(0,60),flows=(V.flows||[]).slice(0,20),DRAW=V.draw??0.7;
+if(!parts.length)throw new Error('machine: vars.parts is empty');
+const mk=(n,a)=>{const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);return e};
+const num=(v,d)=>Number.isFinite(+v)?+v:d;
+let auto=0.3;const P=parts.map((p,i)=>{
+  const at=p.at!=null?num(p.at,auto):auto;auto=at+0.55;
+  const g=mk('g',{}),t=p.type||'rect',c=col(p.color);let e;
+  if(t==='circle')e=mk('circle',{cx:num(p.cx,50),cy:num(p.cy,50),r:Math.max(.1,num(p.r,5))});
+  else if(t==='line'){const d=String(p.d||'0 0 L 0 0').replace(/[^0-9.\sMLCZmlcz,-]/g,'').trim();e=mk('path',{d:/^[Mm]/.test(d)?d:'M'+d})}
+  else if(t==='path')e=mk('path',{d:String(p.d||'M0 0').replace(/[^0-9.\sMLCQZHVmlcqzhv,-]/g,'')});
+  else e=mk('rect',{x:num(p.x,0),y:num(p.y,0),width:Math.max(.1,num(p.w,10)),height:Math.max(.1,num(p.h,10)),rx:num(p.r,1.2)});
+  e.setAttribute('pathLength','1');e.setAttribute('fill','none');e.setAttribute('stroke',c);e.setAttribute('stroke-width',num(p.sw,.9));
+  e.setAttribute('stroke-linecap','round');e.setAttribute('stroke-linejoin','round');e.setAttribute('stroke-dasharray','1 1');e.setAttribute('stroke-dashoffset','1');
+  let f=null;if(p.fill){f=e.cloneNode();f.removeAttribute('pathLength');f.setAttribute('stroke','none');f.setAttribute('fill',col(p.fill));f.setAttribute('stroke-dasharray','none');f.setAttribute('fill-opacity','0');g.appendChild(f)}
+  g.appendChild(e);sv.appendChild(g);
+  const bb=e.getBBox?e.getBBox():{x:50,y:50,width:0,height:0};
+  const cx=num(p.c?.[0],bb.x+bb.width/2),cy=num(p.c?.[1],bb.y+bb.height/2);
+  let lab=null,ln=null;
+  if(p.label){const lp=p.lp||[cx,cy-8],pt=p.pt||[cx,cy];
+    lab=document.createElement('div');lab.className='lbl';lab.textContent=String(p.label).slice(0,40);lab.style.left=(lp[0]/100*S)+'px';lab.style.top=(lp[1]/100*S)+'px';stage.appendChild(lab);
+    if(p.lp){ln=mk('path',{d:`M${pt[0]} ${pt[1]} L${lp[0]} ${lp[1]}`,stroke:'var(--accent2)','stroke-width':.4,fill:'none','stroke-dasharray':'1 1','stroke-dashoffset':1,pathLength:1});sv.appendChild(ln)}}
+  return {p,g,e,f,at,cx,cy,lab,ln,spin:num(p.spin,0)}});
+const F=flows.map((f,i)=>{
+  const pts=(f.path||[]).slice(0,40).map(q=>[num(q[0],0),num(q[1],0)]);if(pts.length<2)return null;
+  const seg=[];let L=0;for(let k=1;k<pts.length;k++){const d=Math.hypot(pts[k][0]-pts[k-1][0],pts[k][1]-pts[k-1][1]);seg.push(d);L+=d}
+  const guide=mk('path',{d:'M'+pts.map(q=>q.join(' ')).join(' L'),fill:'none',stroke:col(f.color||'accent'),'stroke-width':.25,'stroke-opacity':.35,'stroke-dasharray':'1 1','stroke-dashoffset':1,pathLength:1});sv.appendChild(guide);
+  const n=Math.min(14,Math.max(1,num(f.n,6)||6)),dots=[];for(let k=0;k<n;k++){const d=mk('circle',{r:num(f.r,1.1),fill:col(f.color||'accent'),opacity:0});sv.appendChild(d);dots.push(d)}
+  return {f,pts,seg,L,guide,dots,at:num(f.at,auto+0.2),sp:num(f.speed,22)||22}}).filter(Boolean);
+const END=M.dur;
+function at(f,s){s=((s%f.L)+f.L)%f.L;for(let k=0;k<f.seg.length;k++){if(s<=f.seg[k]){const u=f.seg[k]?s/f.seg[k]:0;return [f.pts[k][0]+(f.pts[k+1][0]-f.pts[k][0])*u,f.pts[k][1]+(f.pts[k+1][1]-f.pts[k][1])*u]}s-=f.seg[k]}return f.pts[f.pts.length-1]}
+window.seek=t=>{
+  const out=1-cl((t-(END-0.35))/0.35),inn=cl(t/0.3);stage.style.opacity=T.style.opacity=Math.min(out,inn);
+  for(const o of P){const d=ease(cl((t-o.at)/DRAW));o.e.setAttribute('stroke-dashoffset',1-d);
+    if(o.f)o.f.setAttribute('fill-opacity',.22*cl((t-o.at-DRAW*.6)/.5));
+    if(o.spin){o.g.setAttribute('transform',`rotate(${o.spin*Math.max(0,t-o.at-DRAW)} ${o.cx} ${o.cy})`)}
+    if(o.lab){const k=ease(cl((t-o.at-DRAW*.7)/.4));o.lab.style.opacity=k;o.lab.style.transform=`translate(-50%,-50%) scale(${.85+.15*k})`}
+    if(o.ln)o.ln.setAttribute('stroke-dashoffset',1-ease(cl((t-o.at-DRAW*.5)/.4)))}
+  for(const f of F){f.guide.setAttribute('stroke-dashoffset',1-ease(cl((t-f.at)/0.8)));
+    f.dots.forEach((d,k)=>{const run=t-f.at-0.5;if(run<0){d.setAttribute('opacity',0);return}
+      const s=run*f.sp+k*f.L/f.dots.length,q=at(f,s);d.setAttribute('cx',q[0]);d.setAttribute('cy',q[1]);d.setAttribute('opacity',Math.min(1,run*2)*.95)})}
+  return true};
+</script></body></html>

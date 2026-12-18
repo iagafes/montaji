@@ -17,6 +17,8 @@
   montaji profile [set KEY VALUE | favorite|ban|clear GROUP NAME | skip]   saved choices
   montaji setup [--open]                setup page (first run, or to change choices)
   montaji shortcut                      Desktop shortcut that opens the setup page
+  montaji film --work WORK --voice FILE|--say "..."   a film with no person (voice over a moving backdrop)
+  montaji capture URL --work WORK       screenshot a website for a "device" item (phone / laptop)
   montaji broll WORK FOLDER             B-roll clips: numbered list + one contact sheet
   montaji moves | shapes | themes | doctor
   montaji gallery [--theme T]           visual move bank (HTML page)
@@ -80,7 +82,8 @@ def cmd_start(a):
     wav = work / "audio16k.wav"
     media.extract_wav(str(src), str(wav))
     old = json.loads((work / "project.json").read_text(encoding="utf-8")) if (work / "project.json").exists() else {}
-    same = old.get("source") == str(src) and not a.fresh
+    src_hash = media.file_hash(str(src))
+    same = old.get("source") == str(src) and old.get("source_hash", src_hash) == src_hash and not a.fresh  # a film re-made at the same path is a new source
     if not same:  # new video or --fresh: old undo steps belong to something else
         edit.clear_history(work)
     sw = work / "source_words.json"
@@ -88,7 +91,7 @@ def cmd_start(a):
         words = json.loads(sw.read_text(encoding="utf-8"))
     else:
         print("listening (speech to text)...", file=sys.stderr)
-        words = media.transcribe(str(wav), media.file_hash(str(src)), a.lang, a.model)
+        words = media.transcribe(str(wav), src_hash, a.lang, a.model)
         words, notes = edit.apply_glossary(words)
         for n in notes:
             print(f"glossary: {n}", file=sys.stderr)
@@ -112,7 +115,7 @@ def cmd_start(a):
               "stumbles, repeats and side talk by hand: montaji remove WORK --from S --to E", file=sys.stderr)
     media.cut(str(src), segs, str(work / "cut.mov"), fps, max_h=media.cut_height(info["w"], info["h"], W, H))
     (work / "cut_proxy.mp4").unlink(missing_ok=True)
-    (work / "project.json").write_text(json.dumps({"source": str(src), "cut": "cut.mov", "fps": fps,
+    (work / "project.json").write_text(json.dumps({"source": str(src), "source_hash": src_hash, "cut": "cut.mov", "fps": fps,
                                                    "size": [W, H], "source_size": [info["w"], info["h"]], "source_dur": info["dur"],
                                                    "segments": segs, "duration": kept}, indent=1), encoding="utf-8")
     cw = edit.Work(work).cut_words()
@@ -252,6 +255,38 @@ def cmd_profile(a):
         d["done"] = True
         profile.save(d)
     print(profile.summary())
+
+
+def cmd_capture(a):
+    from . import capture
+    work = Path(a.work).expanduser()
+    if not work.is_dir():
+        sys.exit(f"no work folder: {work}")
+    devices = ["phone", "laptop"] if a.device == "both" else [a.device]
+    for dev in devices:
+        n = 1
+        while (work / "captures" / f"{dev}-{n}.png").exists():
+            n += 1
+        out = capture.shoot(a.url, work / "captures" / f"{dev}-{n}.png", dev, not a.one_screen, a.wait)
+        print(f"CAPTURE {out}  (read it before using it: a cookie banner or a sign-in page may cover the site)")
+        print(f'  plan item: {{"kind": "device", "src": "{out}", "device": "{dev}", "on": "...", "for": 4}}')
+
+
+def cmd_film(a):
+    from . import film, profile
+    prof = profile.load()
+    fmt = a.format or prof["format"]
+    fmt = fmt if fmt in ("reel", "youtube") else "reel"
+    theme = a.theme or prof["theme"]
+    if a.script and not Path(a.script).expanduser().is_file():
+        raise ValueError(f"script file not found: {a.script}")
+    text = Path(a.script).expanduser().read_text(encoding="utf-8") if a.script else a.say
+    out = film.make(Path(a.work).expanduser(), a.voice, text, fmt, theme, a.say_voice)
+    print(f"FILM {out}")
+    import shlex
+    import subprocess
+    args = ["montaji", "start", str(out), "--work", str(Path(a.work).expanduser()), "--no-cut", "--fresh", "--format", fmt, "--theme", theme]
+    print("next: " + (subprocess.list2cmdline(args) if sys.platform == "win32" else shlex.join(args)))
 
 
 def cmd_broll(a):
@@ -874,6 +909,23 @@ def main(argv=None):
     pr.add_argument("value", nargs="?")
     pr.set_defaults(f=cmd_profile)
     sub.add_parser("shortcut", help="a Desktop shortcut that opens the setup page").set_defaults(f=cmd_shortcut)
+    cp = sub.add_parser("capture", help="screenshot a website for a device item")
+    cp.add_argument("url")
+    cp.add_argument("--work", required=True)
+    cp.add_argument("--device", choices=("phone", "laptop", "both"), default="phone")
+    cp.add_argument("--one-screen", action="store_true", help="only the first screen, not the whole page")
+    cp.add_argument("--wait", type=float, default=2.0)
+    cp.set_defaults(f=cmd_capture)
+    fl = sub.add_parser("film", help="a film with no person: your voice (or the computer's) over a moving backdrop")
+    fl.add_argument("--work", required=True)
+    src_g = fl.add_mutually_exclusive_group(required=True)
+    src_g.add_argument("--voice", help="your voice recording (audio or video file)")
+    src_g.add_argument("--say", help="a script read by the computer's own voice (Mac)")
+    src_g.add_argument("--script", help="a text file with the script, read by the computer's voice")
+    fl.add_argument("--say-voice", default="Majed")
+    fl.add_argument("--format", choices=["reel", "youtube"])
+    fl.add_argument("--theme")
+    fl.set_defaults(f=cmd_film)
     br = sub.add_parser("broll", help="list a B-roll folder + one contact sheet to pick clips from")
     br.add_argument("work")
     br.add_argument("folder")

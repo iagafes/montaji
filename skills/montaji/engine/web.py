@@ -209,7 +209,8 @@ class _Files:
 
 # ---------- the browser ----------
 class Browser:
-    def __init__(self, W: int, H: int):
+    def __init__(self, W: int, H: int, online=False):
+        """online: a normal browser that can open websites (capture.py only; drawing pages never is)."""
         exe = find_chrome()
         if not exe:
             raise Missing("Chrome / Edge / Chromium not found (set CHROME_PATH)")
@@ -222,7 +223,7 @@ class Browser:
             kw = {"start_new_session": True} if os.name != "nt" else {"creationflags": 0x00000200}
             self.proc = subprocess.Popen([exe, "--headless=new", "--remote-debugging-port=0", f"--user-data-dir={self.dir}",
                                           "--no-first-run", "--no-default-browser-check", "--hide-scrollbars", "--mute-audio",
-                                          "--force-device-scale-factor=1", f"--host-resolver-rules={rules}",
+                                          *([] if online else ["--force-device-scale-factor=1", f"--host-resolver-rules={rules}"]),
                                           "--disable-background-networking", "--disable-sync", "--disable-extensions",
                                           "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
                                           f"--window-size={W},{H}", "about:blank"],
@@ -252,7 +253,8 @@ class Browser:
             self.call("Runtime.enable")
             self.call("Emulation.setDeviceMetricsOverride", width=W, height=H, deviceScaleFactor=1, mobile=False)
             self.call("Emulation.setDefaultBackgroundColorOverride", color={"r": 0, "g": 0, "b": 0, "a": 0})
-            self.call("Fetch.enable", patterns=[{"urlPattern": "*"}])  # every request waits for our yes / no
+            if not online:
+                self.call("Fetch.enable", patterns=[{"urlPattern": "*"}])  # every request waits for our yes / no
         except BaseException:
             self.close()
             raise

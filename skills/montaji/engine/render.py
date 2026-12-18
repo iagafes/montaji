@@ -317,6 +317,18 @@ def render(work: Path, final=False, start=None, end=None, out=None) -> Path:
     from . import person as person_fx
     pfx = person_fx.build(plan, words, theme, W, H, work, fps, log=lambda m: print(m, file=sys.stderr))
     mat, depth_spans = _matte_for(work, proj, plan, layers, cam, W, H, vf, pfx)  # before the sounds: fallbacks change moves
+    follow = [l for l in layers if getattr(l, "follow", None)] + [c for c in cam if c.get("follow")]
+    if follow and plan.get("autozoom"):
+        print("track: follow is for people and hands, not for a screen recording with autozoom: elements stay where they are", file=sys.stderr)
+        for l in layers:
+            l.follow = None
+        for c in cam:
+            c.pop("follow", None)
+        follow = []
+    if follow:
+        from . import track as follow_track
+        follow_track.prepare(follow, work, src, vf, fps, W, H, start or 0.0, end if end is not None else proj.get("duration", 1e9),
+                      log=lambda m: print(m, file=sys.stderr))
     ss = ["-ss", str(start)] if start is not None else []
     to = ["-t", str(end - (start or 0))] if end is not None else []
     dec = subprocess.Popen(["ffmpeg", "-v", "error", *ss, "-i", src, *to, "-vf", vf, "-f", "rawvideo",
@@ -372,9 +384,12 @@ def render(work: Path, final=False, start=None, end=None, out=None) -> Path:
                 mat.close()
                 mat = None
                 _no_matte(layers, cam)
+        if follow:
+            follow_track.update(layers, cam, L.camera_m, t, W, H)
         if cam:
             frame, mask = L.camera_m(frame, t, cam, mask)
-        on = [lay for lay in layers if lay.t0 - 0.05 <= t <= lay.t1 + 0.05 and not getattr(lay, "gone", False)]
+        on = [lay for lay in layers if lay.t0 - 0.05 <= t <= lay.t1 + 0.05 and not getattr(lay, "gone", False)
+              and getattr(lay, "_fa", 1.0) > 0.003]
         back = [lay for lay in on if lay.behind] if mask is not None else []
         if back:  # drawn first, then the person is laid back over them
             person = frame.copy()
