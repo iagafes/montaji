@@ -198,14 +198,10 @@ class Layer:
         self.x, self.y = x, y
 
     def state(self, t):
-        s = moves.evaluate(t, self.t0, self.t1, self.enter, self.fx, self.exit, self.tin, self.tout)
-        fa = getattr(self, "_fa", 1.0) * getattr(getattr(self, "target", None), "_fa", 1.0)  # fades while its hand / face (or its title's) is lost
-        if s is not None and fa < 1.0:
-            s.alpha *= fa
-        return s
+        return moves.evaluate(t, self.t0, self.t1, self.enter, self.fx, self.exit, self.tin, self.tout)
 
     def visible(self, t):
-        return not getattr(self, "gone", False) and self.t0 <= t <= self.t1 and getattr(self, "_fa", 1.0) > 0.003  # a lost target hides nothing
+        return not getattr(self, "gone", False) and self.t0 <= t <= self.t1
 
     def draw(self, frame, t):
         raise NotImplementedError
@@ -255,7 +251,7 @@ def web_frame(lay, frame, t, ax, ay, blur=22):
     k = int(round((t - t_off) * fps)) - m0
     if not 0 <= k < len(frames):
         return False
-    draw_web(frame, frames, info, k, ax + ox, ay + oy, blur=blur, alpha=getattr(lay, "_fa", 1.0) * getattr(getattr(lay, "target", None), "_fa", 1.0))
+    draw_web(frame, frames, info, k, ax + ox, ay + oy, blur=blur)
     return True
 
 
@@ -679,7 +675,7 @@ class ShapeLayer(Layer):
 
     def draw(self, frame, t):
         if getattr(self, "web", None):
-            if not self.visible(t) or getattr(self.target, "_fa", 1.0) <= 0.003:
+            if not self.visible(t):
                 return
             if self.target is not None:
                 ax, ay = self._follow(t, moves.State())  # the page makes the shape's own motion
@@ -1115,7 +1111,7 @@ class Captions(Layer):
         """Every caption chunk drawn by the browser (side by side); a chunk that fails stays classic."""
         from concurrent.futures import ThreadPoolExecutor
         todo = [i for i, (t0, t1, _) in enumerate(self.chunks) if t1 >= t_off and (t_end is None or t0 <= t_end)
-                and not any(b.visible(t0) and b.visible(t1) and not getattr(b, "follow", None) for b in self.blockers)]  # a chunk a title hides all along is never seen
+                and not any(b.visible(t0) and b.visible(t1) for b in self.blockers)]  # a chunk a title hides all along is never seen
         self.web, self.web_fps, self.web_off = {}, fps, t_off
 
         def one(i):
@@ -1257,18 +1253,9 @@ def build(plan: dict, theme: dict, words: list[dict], W: int, H: int):
             layers.append(ScreenLayer(item, theme, words, W, H))
         elif k == "broll":
             layers.append(BRollLayer(item, theme, words, W, H))
-        elif k == "device":
-            from .device import DeviceLayer
-            layers.append(DeviceLayer(item, theme, words, W, H))
         elif k in CAM_KINDS:
             t0, t1 = span(item, words, default_len=CAM_LEN.get(k, 1.2))
-            c = dict(item, kind=k, t0=t0, t1=t1)
-            if item.get("follow"):
-                from . import track
-                if item["follow"] != "face":
-                    raise ValueError("camera moves can follow the face only: \"follow\": \"face\"")
-                c["follow"] = track.item_follow(item)
-            cam.append(c)
+            cam.append(dict(item, kind=k, t0=t0, t1=t1))
         elif k == "person":
             pass  # effects on the person: person.py, at render time (they need the cut-out)
         else:
@@ -1278,11 +1265,6 @@ def build(plan: dict, theme: dict, words: list[dict], W: int, H: int):
             layers[-1].behind = bool(item.get("behind", False))
             if layers[-1].behind:
                 explicit.add(id(layers[-1]))  # meant to sit behind the head: the guard leaves it where it is
-        if len(layers) > n_before and item.get("follow"):
-            from . import track
-            layers[-1].follow = track.item_follow(item)
-            layers[-1].trk = None
-            explicit.add(id(layers[-1]))  # the guard never moves an element that follows something
         if len(layers) > n_before and ("pos" in item or (k in ("html", "remotion") and item.get("guard") is False)):
             explicit.add(id(layers[-1]))  # "guard": false keeps a page exactly where it drew itself
     texts = [l for l in layers if isinstance(l, TextLayer)]
@@ -1428,8 +1410,6 @@ def camera_m(frame: np.ndarray, t: float, cam: list[dict], mask: np.ndarray | No
             continue
         k = c["kind"]
         d = max(c["t1"] - c["t0"], 0.01)
-        if c.get("follow") and "cx" in c:  # follows the face: zoom around it
-            ctr = (float(c["cx"]), float(c.get("cy", 0.4)))
         if k == "zoom":
             amt = float(c.get("zoom", 1.15)) - 1
             a = moves.out_cubic(moves.clamp((t - c["t0"]) / 0.22))

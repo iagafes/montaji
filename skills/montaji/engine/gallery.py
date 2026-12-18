@@ -55,7 +55,7 @@ def _clip(items: list[dict], theme: dict, out: Path, dur=2.2, vol=0.8, web_text=
     from . import sfx
     bg = _backdrop(theme)
     person = None
-    if any(it.get("behind") or it.get("kind") in L.DEPTH_CAM or it.get("kind") == "person" or it.get("follow") == "face" for it in items):
+    if any(it.get("behind") or it.get("kind") in L.DEPTH_CAM or it.get("kind") == "person" for it in items):
         bg, person = _figure(bg)
     from . import person as person_fx
     pfx = person_fx.build({"items": items}, [], theme, S, S, None, FPS, log=lambda m: None)
@@ -65,16 +65,6 @@ def _clip(items: list[dict], theme: dict, out: Path, dur=2.2, vol=0.8, web_text=
         from .render import web_text as draw_web_text
         web.configure(None, FPS)
         draw_web_text(lay, {}, FPS)
-    follow = [l for l in lay if getattr(l, "follow", None)]
-    if follow:  # a card shows the move with a made-up path (the real one comes from a hand / face in the video)
-        from . import track
-        n = int(dur * FPS) + 1
-        k = np.arange(n) / FPS
-        for l in follow:
-            head = l.follow["kind"] == "face"
-            arr = np.stack([0.5 + (0.03 if head else 0.2) * np.sin(k * 2.6), (0.42 if head else 0.55) + (0.02 if head else 0.1) * np.cos(k * 2.0),
-                            np.full(n, 0.14 if head else 0.12), np.full(n, -90.0), np.full(n, 0.2), np.full(n, 0.27)], axis=1)
-            l.trk = track.Track(0.0, FPS, arr, np.ones(n))
     wav = out.with_suffix(".wav")
     sfx.write_wav(wav, sfx.mix(sfx.auto_events(lay, cam), dur, vol))
     p = subprocess.Popen(["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{S}x{S}",
@@ -83,9 +73,6 @@ def _clip(items: list[dict], theme: dict, out: Path, dur=2.2, vol=0.8, web_text=
                           "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-shortest", str(out)], stdin=subprocess.PIPE)
     for n in range(int(dur * FPS)):
         t = n / FPS
-        if follow:
-            from . import track
-            track.update(lay, cam, L.camera_m, t, S, S)
         f, mask = L.camera_m(bg.copy(), t, cam, person) if cam else (bg.copy(), person)
         back = [l for l in lay if l.behind] if mask is not None else []
         if back:
@@ -156,8 +143,6 @@ def entries() -> list[tuple[str, str, str, list[dict]]]:
         ("kind", "dip", "انتقال: يغمق ويرجع", [_title(text="انتقال", enter="none", **{"in": 0.01}), {"kind": "dip", "at": 0.8, "for": 0.45}]),
         ("kind", "slices", "انتقال: شرائح تنزلق لمكانها", [_title(text="انتقال", enter="none", **{"in": 0.01}), {"kind": "slices", "at": 0.8, "for": 0.45}]),
         ("kind", "leak", "انتقال: ضوء دافي يمر", [_title(text="انتقال", enter="none", **{"in": 0.01}), {"kind": "leak", "at": 0.6, "for": 0.9}]),
-        ("kind", "follow-palm", "يلصق بكف اليد ويمشي معها (من الفيديو نفسه)", [_title(text="على الكف", enter="pop", follow="palm", anchor="center", size=120)]),
-        ("kind", "follow-face", "يلحق الوجه: فوق الراس أو جنب الخد، والكاميرا تقدر تلحقه", [_title(text="فوق الراس", enter="pop", follow="face", anchor="above", size=120)]),
         ("kind", "behind", "النص خلف الشخص", [_title(text="خلف الرأس", pos=[0.5, 0.36], size=150, enter="pop", behind=True)]),
         ("kind", "rack", "الخلفية تتضبب والشخص واضح", [{"kind": "rack", "at": 0.1, "for": 2.0, "amount": 12}]),
         ("kind", "dolly", "دولي زوم: الخلفية تتمدد والشخص ثابت", [{"kind": "dolly", "at": 0.1, "for": 2.0, "zoom": 1.35}]),
