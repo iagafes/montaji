@@ -30,9 +30,12 @@ from __future__ import annotations
 import argparse
 import re
 import json
+import math
 import shutil
 import sys
 from pathlib import Path
+
+import numpy as np
 
 from . import media
 
@@ -73,6 +76,8 @@ def cmd_start(a):
     work = Path(a.work).expanduser() if a.work else src.parent / f"{src.stem}-montaji"
     work.mkdir(parents=True, exist_ok=True)
     info = media.probe(str(src))
+    if not info.get("audio", True):
+        raise SystemExit("this video has no sound track: montaji needs the voice to transcribe and cut it")
     size = {"reel": "1080x1920", "youtube": "1920x1080"}.get(a.format, a.size)
     W, H = (int(x) for x in size.split("x"))
     fps = info["fps"] if 20 <= info["fps"] <= 61 else 30
@@ -89,6 +94,19 @@ def cmd_start(a):
     else:
         print("listening (speech to text)...", file=sys.stderr)
         words = media.transcribe(str(wav), media.file_hash(str(src)), a.lang, a.model)
+        (work / "stats.json").unlink(missing_ok=True)  # it belongs to the last transcription of this folder
+        if not a.no_cut and not a.keep_retakes:  # listen again where the first pass dropped or garbled words
+            try:
+                from . import retakes
+                rough = media.keep_segments(words, str(wav), info["dur"], gap=a.gap or 0.35)
+                stats = media.segment_stats(str(wav), media.file_hash(str(src)), a.lang, a.model)
+                new_words, new_stats, nwin = retakes.recheck(words, stats, rough, str(wav), a.lang, a.recheck_model)
+                words, stats = new_words, new_stats
+                (work / "stats.json").write_text(json.dumps(stats, ensure_ascii=False), encoding="utf-8")
+                if nwin:
+                    print(f"listened again to {nwin} unclear stretch(es) with {a.recheck_model}", file=sys.stderr)
+            except Exception as e:
+                print(f"note: recheck skipped ({e})", file=sys.stderr)
         words, notes = edit.apply_glossary(words)
         for n in notes:
             print(f"glossary: {n}", file=sys.stderr)
@@ -97,14 +115,38 @@ def cmd_start(a):
         segs = [(0.0, info["dur"])]
     elif same and old.get("segments") and a.gap is None:  # keep restored/removed cuts
         segs = [tuple(x) for x in old["segments"]]
+        if a.keep_retakes:
+            print("note: --keep-retakes does not bring back cuts already made in this folder: put them back with "
+                  "`montaji cuts WORK` / `restore WORK N`, or start over with --fresh --keep-retakes "
+                  "(--fresh also drops the fixes made in review)", file=sys.stderr)
     else:
         segs = media.keep_segments(words, str(wav), info["dur"], gap=a.gap or 0.35)
         try:  # drop a tap / breath / noise before the first sure word and after the last one
             from . import clean
-            segs = clean.trim_edges(segs, media.segment_stats(str(wav), media.file_hash(str(src)), a.lang, a.model))
+            st = work / "stats.json"  # word confidence after the recheck (the first pass may have missed the start)
+            stats = json.loads(st.read_text(encoding="utf-8")) if st.exists() else \
+                media.segment_stats(str(wav), media.file_hash(str(src)), a.lang, a.model)
+            segs = clean.trim_edges(segs, stats)
         except Exception as e:
             print(f"note: edge trim skipped ({e})", file=sys.stderr)
+        if not a.keep_retakes:  # failed takes, restarts, test words: the last good take stays
+            try:
+                from . import retakes
+                found = retakes.find(words, segs, str(wav))
+                after = media.grid(retakes.apply(segs, found), fps) if found else segs
+                if found and after:
+                    retakes.report(found, after)
+                    segs = after
+                    print(f"retakes: cut {len(found)} (see them with: montaji cuts WORK; put back with restore WORK N; "
+                          "cuts next to each other come back together under one number)",
+                          file=sys.stderr)
+                elif found:
+                    print("note: the retake check would cut everything; nothing was cut", file=sys.stderr)
+            except Exception as e:
+                print(f"note: retake check skipped ({e})", file=sys.stderr)
     segs = media.grid(segs, fps)
+    if not segs:
+        raise SystemExit("nothing left to keep in this video (no speech found)")
     kept = sum(b - a_ for a_, b in segs)
     print(f"cutting pauses: {info['dur']:.1f}s -> {kept:.1f}s ({len(segs)} pieces)", file=sys.stderr)
     if not a.no_cut and info["dur"] >= 30 and kept > 0.93 * info["dur"]:
@@ -375,23 +417,99 @@ def cmd_restore(a):
         print(f"restored {c['len']:.1f}s at {c['at']:.1f}s")
 
 
+def _to_source(segs, t, end=False):
+    """Time in the cut video -> source time."""
+    acc = 0.0
+    for a, b in segs:
+        d = b - a
+        if t < acc + d or (end and t <= acc + d + 1e-6):
+            return a + max(0.0, t - acc)
+        acc += d
+    return segs[-1][1]
+
+
+def _ranges(a):
+    """The ranges asked for (cut-video seconds), checked; cached on `a` so it is parsed once."""
+    if getattr(a, "_ranges", None) is not None:
+        return a._ranges
+    out = []
+    if a.start is not None or a.end is not None:
+        if a.start is None or a.end is None:
+            raise SystemExit("give both --from and --to")
+        out.append((a.start, a.end))
+    for r in a.ranges or []:
+        m = re.fullmatch(r"\s*([\d.]+)\s*-\s*([\d.]+)\s*", r)
+        if not m:
+            raise SystemExit(f"bad range «{r}» (write it like 12.3-14.0)")
+        out.append((float(m.group(1)), float(m.group(2))))
+    if not out:
+        raise SystemExit("nothing to remove: give ranges like 12.3-14.0 (or --from S --to E)")
+    for t0, t1 in out:
+        if not (math.isfinite(t0) and math.isfinite(t1)) or t1 <= t0:
+            raise SystemExit(f"{t0:g}-{t1:g}: the end has to come after the start")
+    a._ranges = out
+    return out
+
+
 def cmd_remove(a):
-    from . import edit
+    """Cut exactly the given times (cut-video seconds, as transcript.txt shows them). Several ranges are cut
+    in one step: one recut, one undo. Cut points move to the quietest spot nearby (inside the same piece),
+    never to the next word. Refuses when a range holds speech the transcript does not show."""
+    from . import edit, retakes
     w = edit.Work(a.work)
-    cw = w.cut_words()
-    pick = [x for x in cw if x["s"] >= a.start - 0.05 and x["e"] <= a.end + 0.05]
-    if not pick:
-        print("no words in that range")
-        return
-    w.remove_words(pick[0]["k"], pick[-1]["k"])
-    print("removed: " + " ".join(x["w"] for x in pick))
+    dur = sum(b - a_ for a_, b in w.segs)
+    db, hop, _, _ = retakes._env(str(w.dir / "audio16k.wav"))
+    thr = media.pause_threshold(db)
+    n = len(db)
+    kept = np.zeros(n, bool)
+    for s0, s1 in w.segs:
+        kept[int(s0 / hop):int(s1 / hop) + 1] = True
+    covered = np.zeros(n, bool)
+    for x in w.words:
+        covered[max(int(x["s"] / hop) - 2, 0):int(x["e"] / hop) + 3] = True
+    uncovered = (db > thr) & kept & ~covered
+    spans, said, warn = [], [], []
+    for t0, t1 in _ranges(a):
+        if t0 < 0 or t0 >= dur - 1e-3:
+            raise SystemExit(f"{t0:g}-{t1:g}: the video is {dur:.1f}s long")
+        t1 = min(t1, dur)
+        s0, s1 = _to_source(w.segs, t0), _to_source(w.segs, t1, end=True)
+        # move each end to the quietest spot nearby, but stay inside the piece it is in
+        piece0 = next(p for p in w.segs if p[0] - 1e-6 <= s0 <= p[1] + 1e-6)
+        piece1 = next(p for p in w.segs if p[0] - 1e-6 <= s1 <= p[1] + 1e-6)
+        if t0 > 1e-3:
+            s0 = retakes._quiet(db, hop, max(piece0[0], s0 - 0.06), min(piece0[1], s0 + 0.06))
+        if t1 < dur - 1e-3:
+            s1 = retakes._quiet(db, hop, max(piece1[0], s1 - 0.06), min(piece1[1], s1 + 0.06))
+        if s1 - s0 < 0.02:
+            raise SystemExit(f"{t0:g}-{t1:g}: too short to cut")
+        spans.append((s0, s1))
+        said.append(" ".join(x["w"] for x in w.words if s0 <= (x["s"] + x["e"]) / 2 <= s1))
+        # speech with no transcript words inside the range: short dips do not reset it, small bits add up
+        if uncovered[int(s0 / hop):int(s1 / hop) + 1].sum() * hop >= 0.25:
+            warn.append(f"{t0:g}-{t1:g}")
+    if warn and not a.force:
+        raise SystemExit("STOP: these ranges have speech the transcript does not show: " + ", ".join(warn) +
+                         ". Listen first (or run again with --force if you are sure). Nothing was cut.")
+    before = list(w.segs)
+    segs = before
+    for s0, s1 in sorted(spans):
+        segs = edit._subtract(segs, s0, s1)
+    if media.grid(segs, w.proj["fps"]) == media.grid(before, w.proj["fps"]):
+        raise SystemExit("nothing to cut in those ranges")
+    label = "حذف «" + " … ".join(x for x in said if x) + "»"
+    w.remove_spans(spans, label)
+    for (t0, t1), x in zip(_ranges(a), said):
+        print(f"removed {t0:g}-{t1:g}: {x or '(no words)'}")
 
 
 def cmd_clean(a):
     from . import clean, edit
     w = edit.Work(a.work)
     proj = json.loads((w.dir / "project.json").read_text(encoding="utf-8"))
-    stats = media.segment_stats(str(w.dir / "audio16k.wav"), media.file_hash(proj["source"]), a.lang, a.model)
+    st = w.dir / "stats.json"  # word confidence after start's recheck, when there is one
+    stats = json.loads(st.read_text(encoding="utf-8")) if st.exists() else \
+        media.segment_stats(str(w.dir / "audio16k.wav"), media.file_hash(proj["source"]), a.lang, a.model)
     key = media.file_hash(proj["source"])
     print(f"listening again with {a.check_model} to compare...", file=sys.stderr)
     second = media.transcribe(str(w.dir / "audio16k.wav"), key, a.lang, a.check_model)
@@ -710,7 +828,7 @@ def _run(a):
         if a.cmd == "fix":
             text += f": «{a.wrong}» ← «{a.right}»"
         elif a.cmd == "remove":
-            text += f" من {a.start:g} إلى {a.end:g}ث"
+            text += f" ({len(_ranges(a))} مقطع)"
         elif a.cmd == "render":
             text += " (نهائي)" if a.final else " (مراجعة)"
         with live.working(Path(work).expanduser(), text):
@@ -733,6 +851,8 @@ def main(argv=None):
                    help="auto: captions hide while a title shows · always: captions + titles · off: titles and graphics only")
     s.add_argument("--lang", default="ar")
     s.add_argument("--model", default="turbo")
+    s.add_argument("--recheck-model", default="turbo", help="model that listens again to unclear stretches")
+    s.add_argument("--keep-retakes", action="store_true", help="do not cut failed takes / restarts / test words")
     s.add_argument("--theme", default=None)
     s.set_defaults(f=cmd_start)
     r = sub.add_parser("render")
@@ -793,8 +913,10 @@ def main(argv=None):
     rs.set_defaults(f=cmd_restore)
     rm = sub.add_parser("remove", help="cut out the words between two times")
     rm.add_argument("work")
-    rm.add_argument("--from", dest="start", type=float, required=True)
-    rm.add_argument("--to", dest="end", type=float, required=True)
+    rm.add_argument("ranges", nargs="*", help="one or more ranges like 12.3-14.0 (cut-video seconds), cut in one go")
+    rm.add_argument("--from", dest="start", type=float, default=None)
+    rm.add_argument("--to", dest="end", type=float, default=None)
+    rm.add_argument("--force", action="store_true", help="cut even where speech has no words in the transcript")
     rm.set_defaults(f=cmd_remove)
     lv = sub.add_parser("live", help="live timeline: watch the edit as it happens; edit it yourself when the assistant is idle")
     lv.add_argument("work")

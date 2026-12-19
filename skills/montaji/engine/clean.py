@@ -84,6 +84,6 @@ def trim_edges(segs, stats, lead=0.2, tail=0.35):
     good = [w for s in stats for w in s["words"] if w["p"] >= 0.5 and w["e"] - w["s"] >= 0.08]
     if not good or not segs:
         return segs
-    lo, hi = good[0]["s"] - lead, good[-1]["e"] + tail
+    lo, hi = min(w["s"] for w in good) - lead, max(w["e"] for w in good) + tail
     out = [(max(a, lo), min(b, hi)) for a, b in segs if b > lo and a < hi]
     return [(a, b) for a, b in out if b - a > 0.15] or segs

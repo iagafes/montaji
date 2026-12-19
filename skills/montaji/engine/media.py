@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 import subprocess
+import sys
 import wave
 from pathlib import Path
 
@@ -230,7 +231,27 @@ def cut(src: str, segs: list[tuple[float, float]], dst: str, fps: float, max_h: 
     af = f"aselect='{sel}',asetpts=N/SR/TB"
     script = Path(dst).with_suffix(".filter.txt")
     script.write_text(f"[0:v]{vf}[v];[0:a]{af}[a]", encoding="utf-8")
-    run(["ffmpeg", "-y", "-v", "error", *seek, "-i", src, "-/filter_complex", str(script),
-         "-map", "[v]", "-map", "[a]", "-r", str(fps),
-         "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-pix_fmt", "yuv420p",
-         "-c:a", "pcm_s16le", dst])
+    head = ["ffmpeg", "-y", "-v", "error", *seek, "-i", src, "-/filter_complex", str(script),
+            "-map", "[v]", "-map", "[a]", "-r", str(fps)]
+    tail = ["-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", dst]
+    if _hw_ok():  # the Mac's own encoder: several times faster, and this file is only an intermediate
+        h = max_h or 1920
+        rate = int(min(150, max(40, h * h * 9 / 16 * fps * 0.6 / 1e6)))
+        try:
+            run(head + ["-c:v", "h264_videotoolbox", "-b:v", f"{rate}M", "-maxrate", f"{int(rate * 1.5)}M",
+                        "-profile:v", "high"] + tail)
+            return
+        except Exception as e:
+            print(f"note: fast encoder failed, using x264 ({e})", file=sys.stderr)
+    run(head + ["-c:v", "libx264", "-preset", "veryfast", "-crf", "12"] + tail)
+
+
+def _hw_ok() -> bool:
+    import platform
+    if os.environ.get("MONTAJI_CUT_CODEC", "").lower() == "x264" or platform.system() != "Darwin":
+        return False
+    try:
+        out = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True).stdout
+        return "h264_videotoolbox" in out
+    except Exception:
+        return False
